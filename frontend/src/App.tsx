@@ -8,7 +8,6 @@ import Home from "./pages/Home";
 const Tasks = lazy(() => import("./pages/Tasks"));
 const Readiness = lazy(() => import("./pages/Readiness"));
 const Verticals = lazy(() => import("./pages/Verticals"));
-const EventData = lazy(() => import("./pages/EventData"));
 const CommandCenter = lazy(() => import("./pages/CommandCenter"));
 
 const Calendar = lazy(() => import("./pages/Calendar"));
@@ -118,7 +117,7 @@ function ShellHeader() {
 }
 
 const navGroups = [
-  { label: "WORKSPACE", items: [{to:"/command-center",label:"Command centre",icon:"shield"},{to:"/",label:"Overview",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"},{to:"/registration-data",label:"Registration data",icon:"users"}] },
+  { label: "WORKSPACE", items: [{to:"/command-center",label:"Command centre",icon:"shield"},{to:"/",label:"Overview",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"}] },
   { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Duty roster",icon:"users"},{to:"/staffing",label:"Staffing control",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/verticals",label:"Verticals",icon:"users"}] },
   { label: "ADMINISTRATION", items: [{to:"/team",label:"People & access",icon:"user"},{to:"/exports",label:"Reports & exports",icon:"file"},{to:"/audit",label:"Activity log",icon:"shield"},{to:"/import",label:"Import data",icon:"plus"}] }
 ];
@@ -161,7 +160,6 @@ export default function App() {
                     <Route path="tasks" element={<Tasks />} />
                                         <Route path="readiness" element={<Readiness />} />
                     <Route path="verticals" element={<Verticals />} />
-                    <Route path="registration-data" element={<EventData />} />
                     <Route path="exports" element={<Exports />} />
                     <Route path="audit" element={<Audit />} />
                     <Route path="import" element={<Import />} />

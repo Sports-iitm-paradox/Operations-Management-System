@@ -14,7 +14,7 @@ export default function Staffing(){
  const users=useQuery({queryKey:["staffing-users"],queryFn:()=>api<any[]>("/users?limit=300"),enabled:canManage,...LIVE});
  const eligible=(sessions.data||[]).filter(s=>s.starts_at&&new Date(s.ends_at)>new Date()&&s.status!=="CANCELLED");
  const filtered=eligible.filter(s=>filter==="all"||((s.missing||[]).length>0));
- const gaps=eligible.filter(s=>(s.missing||[]).length>0);const required=eligible.length*3;const filled=eligible.reduce((n,s)=>n+3-(s.missing||[]).length,0);const pct=required?Math.round(filled/required*100):100;
+ const gaps=eligible.filter(s=>(s.missing||[]).length>0);const required=eligible.length*3;const filled=eligible.reduce((n,s)=>n+3-(s.missing||[]).length,0);const pct=required?Math.round(filled/required*100):0;
  const active=(users.data||[]).filter(u=>u.active);
  const bulk=useMutation({mutationFn:async()=>{let ok=0;const failed:string[]=[];for(const sid of selected){try{await api("/duties","POST",{session_id:sid,user_id:person,kind});ok++;}catch(e:any){const s=eligible.find(x=>x.id===sid);failed.push(`${s?.event_name||s?.stage||sid}: ${e?.message||"Assignment failed"}`)}}return{ok,failed}},onSuccess:r=>{setResult(r);setSelected([]);qc.invalidateQueries()}});
  const move=useMutation({mutationFn:(p:{d:any;uid:string})=>api(`/duties/${p.d.id}`,"PATCH",{user_id:p.uid,reason:"Roster board reassignment"}),onSuccess:()=>{setDragDuty(null);qc.invalidateQueries()}});

@@ -72,3 +72,14 @@ CORE: everything, including roles, accounts, imports. DEPUTY_CORE: events, dutie
 
 ## Known limits
 Live screens poll instead of using WebSockets (not available on Vercel functions). Password reset is done by Core in Team (no email service is connected). Push notifications and an offline queue are not built.
+
+## Repairing an existing production database after an OMS upgrade
+
+If newer pages return `500 internal_error` while older pages still load, check the deployment logs using the request reference shown in the UI. This commonly indicates that the deployed application code is ahead of the PostgreSQL schema. From the project root, with `DATABASE_URL` set to the same production database, apply all committed migrations before or alongside deploying the matching code:
+
+```bash
+alembic upgrade head
+alembic current
+```
+
+Do not run `alembic stamp head` as a repair: it marks migrations as applied without creating missing tables. Confirm the current migration is `0003_ops_modules` (or later, if added) and that the `tasks`, `event_milestones`, `verticals`, `documents`, `teams`, `participants`, and `winners` tables exist. Take a database backup first.
