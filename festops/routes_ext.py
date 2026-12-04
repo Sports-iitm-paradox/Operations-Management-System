@@ -20,8 +20,8 @@ from sqlalchemy.exc import IntegrityError
 
 from .models import Audit, Event, User
 from .models_ext import (
-    Document, DocumentVersion, Participant, Task, TaskComment, TaskDependency,
-    Team, Vertical, Winner,
+    EventReadinessCheck, Document, DocumentVersion, Participant, Task, TaskComment, TaskDependency,
+    Team, Vertical, Winner, VerticalMember, EventAssignment,
 )
 from .security import MANAGE, current_user, get_db, require
 from .services import row
@@ -55,6 +55,17 @@ def page(q, limit, offset):
 
 
 # ---------------- Pydantic bodies ----------------
+
+class ReadinessCheckIn(BaseModel):
+    title: str = Field(min_length=2, max_length=220)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class ReadinessCheckPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=220)
+    description: str | None = Field(default=None, max_length=2000)
+    completed: bool | None = None
+
 
 class VerticalIn(BaseModel):
     name: str = Field(min_length=1, max_length=150)
@@ -144,6 +155,16 @@ class WinnerPatch(BaseModel):
     position: int | None = None
 
 
+class VerticalMemberIn(BaseModel):
+    user_id: str
+    responsibility: Literal["LEAD", "DEPUTY_LEAD", "MEMBER"] = "MEMBER"
+
+class EventAssignmentIn(BaseModel):
+    user_id: str
+    assignment_role: str = Field(min_length=2, max_length=60)
+    vertical_id: str | None = None
+
+
 # ---------------- Verticals (Module 6) ----------------
 
 @api_ext.get("/verticals")
@@ -166,6 +187,53 @@ def update_vertical(vid: str, b: VerticalPatch, db=Depends(get_db), u=Depends(re
         setattr(v, k, val)
     commit(db)
     return row(v)
+
+
+# ---------------- Department accountability ----------------
+
+@api_ext.get("/verticals/{vid}/members")
+def list_vertical_members(vid: str, db=Depends(get_db), u=Depends(current_user)):
+    get_or_404(db, Vertical, vid)
+    return [row(m) for m in db.query(VerticalMember).filter_by(vertical_id=vid).order_by(VerticalMember.created_at).all()]
+
+@api_ext.post("/verticals/{vid}/members", status_code=201)
+def add_vertical_member(vid: str, body: VerticalMemberIn, db=Depends(get_db), u=Depends(require("department.assign"))):
+    get_or_404(db, Vertical, vid)
+    person=get_or_404(db, User, body.user_id)
+    if not person.active: raise HTTPException(422, "Selected user is inactive")
+    m=VerticalMember(vertical_id=vid,user_id=person.id,responsibility=body.responsibility,assigned_by=u.id)
+    db.add(m); commit(db)
+    sv.audit(db,u,"vertical.member.add","vertical_member",m.id,None,{"vertical_id":vid,"user_id":person.id,"responsibility":body.responsibility})
+    return row(m)
+
+@api_ext.delete("/verticals/{vid}/members/{member_id}")
+def remove_vertical_member(vid: str, member_id: str, db=Depends(get_db), u=Depends(require("department.assign"))):
+    m=db.query(VerticalMember).filter_by(id=member_id,vertical_id=vid).first()
+    if not m: raise HTTPException(404,"Vertical membership not found")
+    sv.audit(db,u,"vertical.member.remove","vertical_member",m.id,{"vertical_id":vid,"user_id":m.user_id},None)
+    db.delete(m); commit(db); return {"deleted":True}
+
+@api_ext.get("/events/{eid}/assignments")
+def list_event_assignments(eid: str, db=Depends(get_db), u=Depends(current_user)):
+    get_or_404(db,Event,eid)
+    return [row(a) for a in db.query(EventAssignment).filter_by(event_id=eid).order_by(EventAssignment.assignment_role).all()]
+
+@api_ext.post("/events/{eid}/assignments",status_code=201)
+def create_event_assignment(eid: str, body: EventAssignmentIn, db=Depends(get_db), u=Depends(require("department.assign"))):
+    get_or_404(db,Event,eid); person=get_or_404(db,User,body.user_id)
+    if not person.active: raise HTTPException(422,"Selected user is inactive")
+    if body.vertical_id: get_or_404(db,Vertical,body.vertical_id)
+    a=EventAssignment(event_id=eid,user_id=person.id,assignment_role=body.assignment_role.strip(),vertical_id=body.vertical_id,assigned_by=u.id)
+    db.add(a); commit(db)
+    sv.audit(db,u,"event.assignment.create","event_assignment",a.id,None,{"event_id":eid,"user_id":person.id,"assignment_role":a.assignment_role,"vertical_id":a.vertical_id})
+    return row(a)
+
+@api_ext.delete("/events/{eid}/assignments/{assignment_id}")
+def delete_event_assignment(eid: str, assignment_id: str, db=Depends(get_db), u=Depends(require("department.assign"))):
+    a=db.query(EventAssignment).filter_by(id=assignment_id,event_id=eid).first()
+    if not a: raise HTTPException(404,"Event assignment not found")
+    sv.audit(db,u,"event.assignment.delete","event_assignment",a.id,{"event_id":eid,"user_id":a.user_id,"assignment_role":a.assignment_role},None)
+    db.delete(a); commit(db); return {"deleted":True}
 
 
 # ---------------- Tasks (Module 4) ----------------
@@ -309,6 +377,36 @@ def list_task_dependencies(tid: str, db=Depends(get_db), u=Depends(current_user)
 def get_readiness(eid: str, db=Depends(get_db), u=Depends(current_user)):
     get_or_404(db, Event, eid)
     return readiness_score(db, eid)
+
+
+@api_ext.post("/events/{eid}/readiness/checks")
+def create_readiness_check(eid: str, body: ReadinessCheckIn, db=Depends(get_db), u=Depends(require("readiness.manage"))):
+    get_or_404(db, Event, eid)
+    count=db.query(EventReadinessCheck).filter_by(event_id=eid).count()
+    check=EventReadinessCheck(event_id=eid,title=body.title.strip(),description=body.description,sort_order=count,created_by=u.id)
+    db.add(check); commit(db)
+    return readiness_score(db,eid)
+
+
+@api_ext.patch("/events/{eid}/readiness/checks/{check_id}")
+def patch_readiness_check(eid: str, check_id: str, body: ReadinessCheckPatch, db=Depends(get_db), u=Depends(require("readiness.manage"))):
+    get_or_404(db, Event, eid)
+    check=db.query(EventReadinessCheck).filter_by(id=check_id,event_id=eid).first()
+    if not check: raise HTTPException(404,"Readiness check not found")
+    if body.title is not None: check.title=body.title.strip()
+    if body.description is not None: check.description=body.description
+    if body.completed is not None:
+        check.completed=body.completed; check.completed_at=__import__('festops.models',fromlist=['now']).now() if body.completed else None
+        check.completed_by=u.id if body.completed else None
+    commit(db); return readiness_score(db,eid)
+
+
+@api_ext.delete("/events/{eid}/readiness/checks/{check_id}")
+def delete_readiness_check(eid: str, check_id: str, db=Depends(get_db), u=Depends(require("readiness.manage"))):
+    get_or_404(db, Event, eid)
+    check=db.query(EventReadinessCheck).filter_by(id=check_id,event_id=eid).first()
+    if not check: raise HTTPException(404,"Readiness check not found")
+    db.delete(check); commit(db); return readiness_score(db,eid)
 
 
 @api_ext.post("/events/{eid}/milestones/{kind}/complete")

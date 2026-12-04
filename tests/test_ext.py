@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from festops.main import app
 from festops.models import Base, Event, EventScope, EventSession, SessionLocal, User, engine, now
-from festops.models_ext import Document, EventMilestone, Task, Vertical
+from festops.models_ext import Document, EventMilestone, EventReadinessCheck, Task, Vertical
 from festops.security import hash_pw
 
 PW = "correct-horse-battery"
@@ -247,3 +247,17 @@ def test_document_delete_is_manager_only_and_audited(env):
     deleted = c.delete(f"/api/v1/documents/{doc['id']}", headers=H("core"))
     assert deleted.status_code == 204
     assert c.get(f"/api/v1/documents/{doc['id']}", headers=H("core")).status_code == 404
+
+
+def test_custom_readiness_check_permissions_and_lifecycle(env):
+    url=f"/api/v1/events/{env['e1']}/readiness/checks"
+    assert c.post(url,json={"title":"Venue walkthrough"},headers=H("co")).status_code==403
+    created=c.post(url,json={"title":"Venue walkthrough","description":"Inspect entrances and signage"},headers=H("sup"))
+    assert created.status_code==200,created.text
+    payload=created.json(); custom=next(x for x in payload["milestones"] if x["custom"] and x["title"]=="Venue walkthrough")
+    assert payload["total"]==9 and payload["completed"]==2 and payload["score"]==22
+    updated=c.patch(f"{url}/{custom['id']}",json={"completed":True},headers=H("sup"))
+    assert updated.status_code==200 and updated.json()["score"]==33
+    assert c.delete(f"{url}/{custom['id']}",headers=H("v1")).status_code==403
+    deleted=c.delete(f"{url}/{custom['id']}",headers=H("dep"))
+    assert deleted.status_code==200 and deleted.json()["total"]==8 and deleted.json()["score"]==25

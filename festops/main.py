@@ -14,7 +14,7 @@ from . import exporting as ex, services as sv
 from .importer import run_import
 from .models import Attachment, Audit, Duty, ImportJob, ensure_schema, Escalation, Event, EventScope, EventSession, Issue, IssueHistory, Notification, User, engine, now, utc
 from .security import GLOBAL, MANAGE, PROD, RANK, check_event, check_pw, current_user, get_db, hash_pw, make_token, require, visible_events
-from .models_ext import Document, DocumentVersion, EventMilestone, Participant, Task, TaskComment, TaskDependency, Team, Vertical, Winner  # register extension tables
+from .models_ext import Document, DocumentVersion, EventMilestone, EventReadinessCheck, Participant, Task, TaskComment, TaskDependency, Team, Vertical, Winner, VerticalMember, EventAssignment  # register extension tables
 from .routes_ext import api_ext
 
 @asynccontextmanager

@@ -6,32 +6,29 @@ Imports services.row() so new-table responses serialize the same way
 endpoint.
 """
 from .models import now
-from .models_ext import MILESTONE_KINDS, EventMilestone
+from .models_ext import MILESTONE_KINDS, EventMilestone, EventReadinessCheck
 from .services import row
 
 
 def readiness_score(db, event_id: str) -> dict:
-    """Doc requirement (Module 5): 'a dynamic readiness score generated
-    from operational progress' across 8 fixed milestones. Score is just
-    completed/total*100 — intentionally simple so leadership can read it
-    at a glance rather than tune weights per event."""
     rows = {m.kind: m for m in db.query(EventMilestone).filter_by(event_id=event_id).all()}
     milestones = []
-    completed = 0
-    for kind in MILESTONE_KINDS:
-        m = rows.get(kind)
-        done = bool(m and m.completed)
-        completed += done
-        milestones.append({
-            "kind": kind,
-            "completed": done,
-            "completed_at": m.completed_at.isoformat() if m and m.completed_at else None,
-        })
-    return {
-        "event_id": event_id,
-        "score": round(completed / len(MILESTONE_KINDS) * 100),
-        "milestones": milestones,
-    }
+    for index, kind in enumerate(MILESTONE_KINDS):
+        m = rows.get(kind); done = bool(m and m.completed)
+        milestones.append({"id": kind, "kind": kind, "title": {
+            "RULEBOOK":"Rulebook approved", "FAQ":"FAQs ready", "REQUIREMENTS":"Requirements closed",
+            "MULTIMEDIA":"Creative assets received", "VENUE":"Venue confirmed", "REFEREE":"Officials confirmed",
+            "REGISTRATION":"Registration checked", "DATA_SUBMISSION":"Final data submitted"}[kind],
+            "description":"Standard department checkpoint", "custom":False, "completed":done,
+            "completed_at":m.completed_at.isoformat() if m and m.completed_at else None, "sort_order":index})
+    custom = db.query(EventReadinessCheck).filter_by(event_id=event_id).order_by(EventReadinessCheck.sort_order, EventReadinessCheck.created_at).all()
+    for m in custom:
+        milestones.append({"id":m.id,"kind":"CUSTOM","title":m.title,"description":m.description,"custom":True,
+            "completed":m.completed,"completed_at":m.completed_at.isoformat() if m.completed_at else None,
+            "completed_by":m.completed_by,"created_by":m.created_by,"sort_order":m.sort_order})
+    completed=sum(1 for m in milestones if m["completed"])
+    total=len(milestones)
+    return {"event_id":event_id,"score":round(completed/total*100) if total else 0,"completed":completed,"total":total,"milestones":milestones}
 
 
 def mark_milestone(db, event_id: str, kind: str):

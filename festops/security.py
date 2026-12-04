@@ -12,8 +12,8 @@ RANK = {"VOLUNTEER": 0, "COORDINATOR": 1, "SUPER_COORDINATOR": 2, "DEPUTY_CORE":
 GLOBAL = {"CORE", "DEPUTY_CORE"}; MANAGE = {"CORE", "DEPUTY_CORE", "SUPER_COORDINATOR", "COORDINATOR"}
 POLICY = {  # action -> roles. Deny by default: anything not listed is refused.
     "user.create": {"CORE", "DEPUTY_CORE"}, "user.role": {"CORE"}, "user.scope": {"CORE", "DEPUTY_CORE"}, "user.list": MANAGE,
-    "vertical.manage": {"CORE", "DEPUTY_CORE"}, "task.create": MANAGE, "document.write": MANAGE, "registration.write": MANAGE,
-    "event.write": {"CORE", "DEPUTY_CORE"}, "duty.assign": {"CORE", "DEPUTY_CORE"}, "duty.override": {"CORE", "DEPUTY_CORE"},
+    "vertical.manage": {"CORE", "DEPUTY_CORE"}, "department.assign": {"CORE", "DEPUTY_CORE"}, "task.create": MANAGE, "document.write": MANAGE, "registration.write": MANAGE,
+    "readiness.manage": {"CORE", "DEPUTY_CORE", "SUPER_COORDINATOR"}, "event.write": {"CORE", "DEPUTY_CORE"}, "duty.assign": {"CORE", "DEPUTY_CORE"}, "duty.override": {"CORE", "DEPUTY_CORE"},
     "attendance.correct": MANAGE, "escalation.ack": MANAGE, "audit.read": {"CORE", "DEPUTY_CORE"}, "export": MANAGE, "import": {"CORE"},
 }
 

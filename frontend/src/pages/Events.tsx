@@ -16,6 +16,12 @@ function Detail({ e, onClose }: { e: any; onClose: () => void }) {
     queryKey: ["sessions", e.id],
     queryFn: () => api<any[]>(`/events/${e.id}/sessions`),
   });
+  const assignments = useQuery({queryKey:["event-assignments",e.id],queryFn:()=>api<any[]>(`/events/${e.id}/assignments`)});
+  const people = useQuery({queryKey:["team"],queryFn:()=>api<any[]>("/users")});
+  const verticals = useQuery({queryKey:["verticals"],queryFn:()=>api<any[]>("/verticals")});
+  const [assignment,setAssignment]=useState({user_id:"",assignment_role:"Event POC",vertical_id:""});
+  const assign = useMutation({mutationFn:()=>api(`/events/${e.id}/assignments`,"POST",{...assignment,vertical_id:assignment.vertical_id||null}),onSuccess:()=>{setAssignment({user_id:"",assignment_role:"Event POC",vertical_id:""});qc.invalidateQueries({queryKey:["event-assignments",e.id]})}});
+  const unassign = useMutation({mutationFn:(aid:string)=>api(`/events/${e.id}/assignments/${aid}`,"DELETE"),onSuccess:()=>qc.invalidateQueries({queryKey:["event-assignments",e.id]})});
   const [s, setS] = useState({ stage: "", starts: "", ends: "" });
   const [links, setL] = useState({
     meet_url: e.meet_url || "",
@@ -61,6 +67,11 @@ function Detail({ e, onClose }: { e: any; onClose: () => void }) {
           </button>
         </>
       )}
+      <h4>Accountability & POCs</h4>
+      {assignments.isError&&<Err e={assignments.error}/>}
+      {assignments.data?.map(a=><div className="staff" key={a.id}><div><b>{a.assignment_role}</b><div className="mu small">{people.data?.find(p=>p.id===a.user_id)?.name||a.user_id}{a.vertical_id?" · "+(verticals.data?.find(v=>v.id===a.vertical_id)?.name||"Vertical"):""}</div></div><button className="btn-quiet danger" onClick={()=>unassign.mutate(a.id)}>Remove</button></div>)}
+      {assignments.data?.length===0&&<Empty t="No event accountability roles assigned."/>}
+      <div className="panel"><b>Assign event responsibility</b><Field l="Person"><select value={assignment.user_id} onChange={x=>setAssignment({...assignment,user_id:x.target.value})}><option value="">Select active user</option>{people.data?.filter(p=>p.active).map(p=><option key={p.id} value={p.id}>{p.name} · {p.role}</option>)}</select></Field><Field l="Role"><input value={assignment.assignment_role} onChange={x=>setAssignment({...assignment,assignment_role:x.target.value})} placeholder="Event POC, Deputy POC, Facilities POC…"/></Field><Field l="Vertical (optional)"><select value={assignment.vertical_id} onChange={x=>setAssignment({...assignment,vertical_id:x.target.value})}><option value="">No vertical</option>{verticals.data?.map(v=><option value={v.id} key={v.id}>{v.name}</option>)}</select></Field><Err e={assign.error}/><button className="btn block" disabled={!assignment.user_id||!assignment.assignment_role.trim()||assign.isPending} onClick={()=>assign.mutate()}>Assign responsibility</button></div>
       <h4>Sessions</h4>
       {ss.data?.length === 0 && <Empty t="No sessions yet." />}
       {ss.data?.map((x) => (

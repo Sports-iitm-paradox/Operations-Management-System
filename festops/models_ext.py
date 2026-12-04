@@ -166,3 +166,43 @@ class Winner(Base):
     participant_id: Mapped[str | None] = FK("participants.id", nullable=True)
     position: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at = D(default=now)
+
+
+class EventReadinessCheck(Base):
+    """User-authored, event-specific readiness checklist entry."""
+    __tablename__ = "event_readiness_checks"
+    id: Mapped[str] = PK()
+    event_id: Mapped[str] = FK("events.id", index=True)
+    title: Mapped[str] = S(220)
+    description: Mapped[str | None] = S(nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    completed: Mapped[bool] = mapped_column(Boolean, default=False)
+    completed_at = D(nullable=True)
+    completed_by: Mapped[str | None] = FK("users.id", nullable=True)
+    created_by: Mapped[str | None] = FK("users.id", nullable=True)
+    created_at = D(default=now)
+
+class VerticalMember(Base):
+    """Explicit membership/ownership for department verticals."""
+    __tablename__ = "vertical_members"
+    id: Mapped[str] = PK()
+    vertical_id: Mapped[str] = FK("verticals.id", index=True)
+    user_id: Mapped[str] = FK("users.id", index=True)
+    responsibility: Mapped[str] = S(80, default="MEMBER")
+    assigned_by: Mapped[str | None] = FK("users.id", nullable=True)
+    created_at = D(default=now)
+    __table_args__ = (UniqueConstraint("vertical_id", "user_id", name="uq_vertical_member"),
+                      CheckConstraint("responsibility in ('LEAD','DEPUTY_LEAD','MEMBER')", name="ck_vertical_member_responsibility"))
+
+
+class EventAssignment(Base):
+    """Named accountability/POC assignment for an event, independent of task ownership."""
+    __tablename__ = "event_assignments"
+    id: Mapped[str] = PK()
+    event_id: Mapped[str] = FK("events.id", index=True)
+    user_id: Mapped[str] = FK("users.id", index=True)
+    assignment_role: Mapped[str] = S(60)
+    vertical_id: Mapped[str | None] = FK("verticals.id", nullable=True)
+    assigned_by: Mapped[str | None] = FK("users.id", nullable=True)
+    created_at = D(default=now)
+    __table_args__ = (UniqueConstraint("event_id", "user_id", "assignment_role", name="uq_event_assignment_role_user"),)
