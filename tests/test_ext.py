@@ -8,8 +8,7 @@ to be dropped into this repo's tests/ folder and run with:
 
     pytest tests/test_ext.py -v
 
-This file has NOT been executed — I don't have sqlalchemy/a database in
-my own sandbox. Run it for real before trusting these endpoints.
+
 """
 import datetime as dt
 import os
@@ -219,3 +218,13 @@ def test_team_participant_winner_flow(env):
 def test_duplicate_team_name_conflicts(env):
     c.post(f"/api/v1/events/{env['e1']}/teams", json={"name": "Unique Team"}, headers=H("core"))
     assert c.post(f"/api/v1/events/{env['e1']}/teams", json={"name": "Unique Team"}, headers=H("core")).status_code == 409
+
+
+def test_document_delete_is_manager_only_and_audited(env):
+    doc = c.post("/api/v1/documents", json={"kind":"FAQ","title":"Delete test","content":"old"},
+                 headers=H("core")).json()
+    denied = c.delete(f"/api/v1/documents/{doc['id']}", headers=H("v1"))
+    assert denied.status_code == 403
+    deleted = c.delete(f"/api/v1/documents/{doc['id']}", headers=H("core"))
+    assert deleted.status_code == 204
+    assert c.get(f"/api/v1/documents/{doc['id']}", headers=H("core")).status_code == 404

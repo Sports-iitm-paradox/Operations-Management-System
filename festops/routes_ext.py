@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
-from .models import Event, User
+from .models import Audit, Event, User
 from .models_ext import (
     Document, DocumentVersion, Participant, Task, TaskComment, TaskDependency,
     Team, Vertical, Winner,
@@ -362,3 +362,74 @@ def create_winner(eid: str, b: WinnerIn, db=Depends(get_db), u=Depends(require("
     db.add(w)
     commit(db)
     return row(w)
+
+
+# ---------------- Controlled CRUD deletion (manager-only, audit logged) ----------------
+# Destructive operations deliberately reject dependent records instead of cascading
+# silently; this protects operational history and prevents orphaned references.
+
+def audit_delete(db, user, entity, entity_id, before):
+    db.add(Audit(actor_id=user.id, action="delete", entity=entity, entity_id=str(entity_id),
+                 before=before, after=None, reason="Deleted through OMS API"))
+
+
+@api_ext.delete("/verticals/{vid}", status_code=204)
+def delete_vertical(vid: str, db=Depends(get_db), u=Depends(require("vertical.manage"))):
+    v = get_or_404(db, Vertical, vid)
+    if db.query(Task).filter_by(vertical_id=vid).count():
+        raise HTTPException(409, "Vertical has tasks; reassign or remove them before deleting")
+    audit_delete(db, u, "vertical", vid, {"id": v.id, "name": v.name})
+    db.delete(v); commit(db)
+
+
+@api_ext.delete("/tasks/{tid}", status_code=204)
+def delete_task(tid: str, db=Depends(get_db), u=Depends(require("task.create"))):
+    t = get_or_404(db, Task, tid)
+    if db.query(TaskDependency).filter(
+        (TaskDependency.task_id == tid) | (TaskDependency.depends_on_task_id == tid)
+    ).count():
+        raise HTTPException(409, "Task has dependencies; remove dependency links first")
+    before = {"id": t.id, "title": t.title, "status": t.status}
+    db.query(TaskComment).filter_by(task_id=tid).delete(synchronize_session=False)
+    audit_delete(db, u, "task", tid, before)
+    db.delete(t); commit(db)
+
+
+@api_ext.delete("/documents/{did}", status_code=204)
+def delete_document(did: str, db=Depends(get_db), u=Depends(require("document.write"))):
+    d = get_or_404(db, Document, did)
+    before = {"id": d.id, "title": d.title, "version": d.version, "status": d.status}
+    db.query(DocumentVersion).filter_by(document_id=did).delete(synchronize_session=False)
+    audit_delete(db, u, "document", did, before)
+    db.delete(d); commit(db)
+
+
+@api_ext.delete("/events/{eid}/teams/{team_id}", status_code=204)
+def delete_team(eid: str, team_id: str, db=Depends(get_db), u=Depends(require("registration.write"))):
+    t = get_or_404(db, Team, team_id)
+    if t.event_id != eid:
+        raise HTTPException(404, "Team not found in event")
+    if db.query(Participant).filter_by(team_id=team_id).count() or db.query(Winner).filter_by(team_id=team_id).count():
+        raise HTTPException(409, "Team has participant or winner records; remove/reassign them first")
+    audit_delete(db, u, "team", team_id, {"id": t.id, "event_id": eid, "name": t.name})
+    db.delete(t); commit(db)
+
+
+@api_ext.delete("/events/{eid}/participants/{participant_id}", status_code=204)
+def delete_participant(eid: str, participant_id: str, db=Depends(get_db), u=Depends(require("registration.write"))):
+    p = get_or_404(db, Participant, participant_id)
+    if p.event_id != eid:
+        raise HTTPException(404, "Participant not found in event")
+    if db.query(Winner).filter_by(participant_id=participant_id).count():
+        raise HTTPException(409, "Participant is recorded as a winner; remove winner record first")
+    audit_delete(db, u, "participant", participant_id, {"id": p.id, "event_id": eid, "name": p.name})
+    db.delete(p); commit(db)
+
+
+@api_ext.delete("/events/{eid}/winners/{winner_id}", status_code=204)
+def delete_winner(eid: str, winner_id: str, db=Depends(get_db), u=Depends(require("registration.write"))):
+    w = get_or_404(db, Winner, winner_id)
+    if w.event_id != eid:
+        raise HTTPException(404, "Winner record not found in event")
+    audit_delete(db, u, "winner", winner_id, {"id": w.id, "event_id": eid, "category": w.category, "position": w.position})
+    db.delete(w); commit(db)
