@@ -42,7 +42,10 @@ async def _h(_, e): return err(e.status_code, str(e.status_code), e.detail if is
 @app.exception_handler(RequestValidationError)
 async def _v(_, e): return err(422, "validation_error", "Invalid request", fields=[{"loc": x["loc"], "msg": x["msg"]} for x in e.errors()])
 @app.exception_handler(Exception)
-async def _x(_, e): return err(500, "internal_error", "Something went wrong")
+async def _x(request, e):
+    rid = request.headers.get("x-request-id", "unknown")
+    log.exception("Unhandled request failure rid=%s path=%s", rid, request.url.path)
+    return err(500, "internal_error", f"The server could not complete this request. Reference: {rid}")
 
 class LoginIn(BaseModel): email: str; password: str
 class UserIn(BaseModel): email: str = Field(pattern=r"^[^@\s]+@[^@\s]+$"); name: str = Field(min_length=1); phone: str | None = None; role: str; password: str = Field(min_length=12); reports_to_id: str | None = None
@@ -60,7 +63,7 @@ class PwIn(BaseModel): password: str = Field(min_length=12)
 class ChangePw(BaseModel): current_password: str; new_password: str = Field(min_length=12)
 class ReassignIn(BaseModel): user_id: str; reason: str = Field(min_length=3)
 class ReasonIn(BaseModel): reason: str = Field(min_length=3)
-class EventPatch(BaseModel): name: str | None = None; department: str | None = None; meet_url: str | None = None; stream_url: str | None = None
+class EventPatch(BaseModel): code: str | None = Field(default=None, min_length=1, max_length=40); name: str | None = Field(default=None, min_length=1); department: str | None = None; meet_url: str | None = None; stream_url: str | None = None
 class SessionPatch(BaseModel): stage: str | None = None; starts_at: dt.datetime | None = None; ends_at: dt.datetime | None = None
 
 api = APIRouter(prefix="/api/v1")
@@ -358,6 +361,51 @@ def patch_event(eid: str, b: EventPatch, db=Depends(get_db), u=Depends(require("
     sv.audit(db, u, "event.update", "event", e.id, {k: getattr(e, k) for k in d}, d)
     for k, v in d.items(): setattr(e, k, v)
     commit(db); return sv.row(e)
+@api.delete("/events/{eid}")
+def delete_event(eid: str, b: ReasonIn, db=Depends(get_db), u=Depends(require("event.write"))):
+    e = get_or_404(db, Event, eid)
+    if e.status != "DRAFT": raise HTTPException(409, "Only draft events can be deleted. Archive active or completed events instead.")
+    has_history = any([
+        db.query(EventSession).filter_by(event_id=eid).first(), db.query(Issue).filter_by(event_id=eid).first(),
+        db.query(EventMilestone).filter_by(event_id=eid).first(), db.query(Task).filter_by(event_id=eid).first(),
+        db.query(Team).filter_by(event_id=eid).first(), db.query(Participant).filter_by(event_id=eid).first(),
+        db.query(Winner).filter_by(event_id=eid).first(), db.query(Document).filter_by(event_id=eid).first(),
+    ])
+    if has_history: raise HTTPException(409, "This event has linked operational records. Archive it instead of deleting history.")
+    sv.audit(db, u, "event.delete", "event", e.id, {"code": e.code, "name": e.name}, None, b.reason)
+    db.query(EventScope).filter_by(event_id=eid).delete(synchronize_session=False)
+    db.delete(e); commit(db); return {"ok": True, "deleted_id": eid}
+
+class DutyPatch(BaseModel):
+    user_id: str | None = None
+    kind: Literal["POC", "BACKUP", "COORDINATOR"] | None = None
+    starts_at: dt.datetime | None = None
+    ends_at: dt.datetime | None = None
+    reason: str = Field(min_length=3)
+
+@api.patch("/duties/{did}")
+def patch_duty(did: str, b: DutyPatch, db=Depends(get_db), u=Depends(require("duty.assign"))):
+    d = get_or_404(db, Duty, did)
+    if d.status in ("COMPLETED", "CANCELLED"): raise HTTPException(409, "Completed or cancelled duties are immutable")
+    data = b.model_dump(exclude_unset=True); reason = data.pop("reason")
+    user_id = data.get("user_id", d.user_id); x = get_or_404(db, User, user_id)
+    if not x.active: raise HTTPException(422, "Cannot assign a duty to an inactive member")
+    start = utc(data.get("starts_at", d.starts_at)); end = utc(data.get("ends_at", d.ends_at))
+    if end <= start: raise HTTPException(422, "Duty end must be after start")
+    clashes = sv.conflicts(db, user_id, start, end, exclude=d.id)
+    if clashes: raise HTTPException(409, {"message":"Scheduling conflict", "conflicts":[sv.row(c) for c in clashes]})
+    before = {"user_id":d.user_id,"kind":d.kind,"starts_at":str(d.starts_at),"ends_at":str(d.ends_at)}
+    d.user_id=user_id; d.kind=data.get("kind",d.kind); d.starts_at=start; d.ends_at=end
+    sv.audit(db,u,"duty.update","duty",d.id,before,{"user_id":d.user_id,"kind":d.kind,"starts_at":str(start),"ends_at":str(end)},reason)
+    commit(db); return sv.duty_view(d)
+
+@api.delete("/duties/{did}")
+def delete_duty(did: str, b: ReasonIn, db=Depends(get_db), u=Depends(require("duty.assign"))):
+    d = get_or_404(db, Duty, did)
+    if d.status != "ASSIGNED" or d.ack_at or d.checked_in_at: raise HTTPException(409, "Only untouched assigned duties can be deleted. Cancel duties that have started their workflow.")
+    sv.audit(db,u,"duty.delete","duty",d.id,{"user_id":d.user_id,"kind":d.kind,"session_id":d.session_id},None,b.reason)
+    db.delete(d); commit(db); return {"ok":True,"deleted_id":did}
+
 @api.patch("/sessions/{sid}")
 def patch_session(sid: str, b: SessionPatch, db=Depends(get_db), u=Depends(require("event.write"))):
     s = get_or_404(db, EventSession, sid); d = b.model_dump(exclude_unset=True)
@@ -494,9 +542,16 @@ async def import_commit(request: Request, sha256: str, filename: str = "workbook
     data = await xlsx_body(request)
     if hashlib.sha256(data).hexdigest() != sha256: raise HTTPException(409, "This is not the file you previewed")
     def work():
-        if not db.query(ImportJob).filter_by(sha256=sha256, status="PREVIEW", user_id=u.id).first(): raise HTTPException(409, "Preview this exact file before committing")
+        prior = db.query(ImportJob).filter_by(sha256=sha256, status="COMMITTED", user_id=u.id).first()
+        if prior:
+            # Reconcile against current state for a useful duplicate report, but never apply writes twice.
+            try: duplicate_report = run_import(db, data)
+            finally: db.rollback()
+            return {"job_id": prior.id, "report": duplicate_report, "already_committed": True}
+        preview = db.query(ImportJob).filter_by(sha256=sha256, status="PREVIEW", user_id=u.id).order_by(ImportJob.created_at.desc()).first()
+        if not preview: raise HTTPException(409, "Preview this exact workbook before committing")
         try:
-            rep = run_import(db, data); job = ImportJob(filename=os.path.basename(filename)[:255], sha256=sha256, status="COMMITTED", user_id=u.id, report=rep); db.add(job)
+            rep = run_import(db, data); preview.status="COMMITTED"; preview.report=rep; job = preview
             sv.audit(db, u, "import.workbook", "import", None, None, {"file": job.filename, "new": rep["new"], "errors": len(rep["errors"])}); db.commit(); return {"job_id": job.id, "report": rep}
         except Exception:
             db.rollback(); db.add(ImportJob(filename=os.path.basename(filename)[:255], sha256=sha256, status="FAILED", user_id=u.id)); db.commit(); raise HTTPException(500, "Import failed and was rolled back")

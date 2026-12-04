@@ -1,12 +1,20 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import { LIVE } from "../me";
-import { Chip, Empty, Err, fmtDT, Icon, label } from "../ui";
+import { LIVE, useMe, ASSIGNERS } from "../me";
+import { Chip, Empty, Err, fmtDT, Icon, label, Sheet, Field } from "../ui";
 
 export default function Duties() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<"upcoming" | "history">("upcoming");
+  const me=useMe(); const canManage=ASSIGNERS.includes(me?.role);
+  const [editing,setEditing]=useState<any>(null); const [reason,setReason]=useState("Roster correction");
+  const [ef,setEf]=useState<any>({user_id:"",kind:"POC",starts_at:"",ends_at:"",reason:"Roster correction"});
+  const roster=useQuery({queryKey:["duty-roster"],queryFn:()=>api<any[]>("/duties?limit=200"),enabled:canManage});
+  const members=useQuery({queryKey:["users"],queryFn:()=>api<any[]>("/users?limit=200"),enabled:canManage});
+  const editDuty=useMutation({mutationFn:()=>api(`/duties/${editing.id}`,"PATCH",{...ef,starts_at:new Date(ef.starts_at).toISOString(),ends_at:new Date(ef.ends_at).toISOString()}),onSuccess:()=>{setEditing(null);qc.invalidateQueries()}});
+  const deleteDuty=useMutation({mutationFn:(d:any)=>api(`/duties/${d.id}`,"DELETE",{reason}),onSuccess:()=>qc.invalidateQueries()});
+  const openEdit=(d:any)=>{setEditing(d);setEf({user_id:d.user_id,kind:d.kind,starts_at:(d.starts_at||"").slice(0,16),ends_at:(d.ends_at||"").slice(0,16),reason:"Roster correction"})};
   const q = useQuery({
     queryKey: ["duties"],
     queryFn: () => api<any[]>("/duties/my-duties"),
@@ -142,7 +150,11 @@ export default function Duties() {
         </button>
       </div>
 
-      <Err e={act.error} />
+      {canManage && <section className="card" style={{padding:18,marginBottom:18}}>
+        <div className="bar"><div><h2 style={{margin:0}}>Roster management</h2><p className="mu small">Edit assignment details or remove untouched assignments. Started records are retained for audit.</p></div><Chip v={`${roster.data?.length||0} assignments`}/></div>
+        {roster.isError&&<Err e={roster.error}/>}{roster.data?.map(d=><div className="staff" key={d.id} style={{padding:"10px 0",borderBottom:"1px solid var(--ln)"}}><div style={{flex:1,minWidth:0}}><b>{d.kind}</b><div className="mu small">{d.user_id.slice(0,8)} · {fmtDT(d.starts_at)} · {d.status}</div></div><button className="btn-quiet" disabled={!["ASSIGNED","ACKNOWLEDGED","CHECKED_IN"].includes(d.status)} onClick={()=>openEdit(d)}>Edit</button>{d.status==="ASSIGNED"&&!d.ack_at&&!d.checked_in_at&&<button className="btn-quiet danger" onClick={()=>{const r=prompt("Reason for deleting this assignment:",reason);if(r&&r.trim().length>=3){setReason(r);deleteDuty.mutate({...d,reason:r})}}}>Delete</button>}</div>)}
+      </section>}
+      <Err e={act.error} /><Err e={deleteDuty.error} />
 
       {tab === "upcoming" && (
         <>
@@ -151,10 +163,14 @@ export default function Duties() {
       )}
 
       {tab === "history" && (
-        <>
-          {past.length === 0 ? <Empty t="No past duty history." /> : past.map(card)}
-        </>
+        <>{past.length === 0 ? <Empty t="No past duty history." /> : past.map(card)}</>
       )}
+      {editing&&<Sheet title="Edit duty assignment" onClose={()=>setEditing(null)}>
+        <Field l="Assigned member"><select value={ef.user_id} onChange={e=>setEf({...ef,user_id:e.target.value})}>{members.data?.filter(x=>x.active).map(x=><option key={x.id} value={x.id}>{x.name} · {x.role}</option>)}</select></Field>
+        <Field l="Duty type"><select value={ef.kind} onChange={e=>setEf({...ef,kind:e.target.value})}><option>POC</option><option>BACKUP</option><option>COORDINATOR</option></select></Field>
+        <Field l="Starts"><input type="datetime-local" value={ef.starts_at} onChange={e=>setEf({...ef,starts_at:e.target.value})}/></Field><Field l="Ends"><input type="datetime-local" value={ef.ends_at} onChange={e=>setEf({...ef,ends_at:e.target.value})}/></Field>
+        <Field l="Reason"><textarea value={ef.reason} onChange={e=>setEf({...ef,reason:e.target.value})}/></Field><Err e={editDuty.error}/><button className="btn block" disabled={editDuty.isPending||!ef.user_id||!ef.starts_at||!ef.ends_at||!ef.reason.trim()} onClick={()=>editDuty.mutate()}>{editDuty.isPending?"Saving…":"Save assignment"}</button>
+      </Sheet>}
     </>
   );
 }

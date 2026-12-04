@@ -135,6 +135,8 @@ export default function Events() {
   const qc = useQueryClient();
   const [openId, setOpen] = useState<string | null>(null);
   const [add, setAdd] = useState(false);
+  const [editing, setEditing] = useState<any>(null);
+  const [reason, setReason] = useState("Duplicate or entered in error");
   const [f, setF] = useState({ code: "", name: "", department: "" });
   const q = useQuery({
     queryKey: ["events"],
@@ -149,6 +151,8 @@ export default function Events() {
       qc.invalidateQueries();
     },
   });
+  const update = useMutation({mutationFn:()=>api(`/events/${editing.id}`,"PATCH",{code:f.code,name:f.name,department:f.department||null}),onSuccess:()=>{setEditing(null);qc.invalidateQueries({queryKey:["events"]})}});
+  const del = useMutation({mutationFn:(id:string)=>api(`/events/${id}`,"DELETE",{reason}),onSuccess:()=>qc.invalidateQueries({queryKey:["events"]})});
   const open = q.data?.find((e) => e.id === openId);
 
   return (
@@ -168,24 +172,27 @@ export default function Events() {
       )}
 
       {q.data?.map((e) => (
-        <button
-          className="card"
-          key={e.id}
-          onClick={() => setOpen(e.id)}
-          style={{ padding: "16px" }}
-        >
-          <div className="bar" style={{ marginBottom: 4 }}>
-            <b style={{ fontSize: 16 }}>{e.name}</b>
-            <Chip v={e.status} />
+        <article className="card event-card" key={e.id} style={{ padding: "16px" }}>
+          <button className="event-card-main" onClick={() => setOpen(e.id)} aria-label={`Open ${e.name}`}>
+            <div className="bar" style={{ marginBottom: 4 }}><b style={{fontSize:16}}>{e.name}</b><Chip v={e.status}/></div>
+            <small className="mu">{e.code}{e.department ? " · " + e.department : ""}</small>
+          </button>
+          <div className="row-actions event-actions">
+            <button className="btn-quiet" onClick={()=>{setEditing(e);setF({code:e.code,name:e.name,department:e.department||""})}}>Edit</button>
+            {e.status === "DRAFT" && <button className="btn-quiet danger" onClick={()=>{const why=prompt("Reason for deleting this draft event:",reason);if(why&&why.trim().length>=3){setReason(why);del.mutate(e.id)}}}>Delete draft</button>}
           </div>
-          <small className="mu">
-            {e.code}
-            {e.department ? " · " + e.department : ""}
-          </small>
-        </button>
+        </article>
       ))}
 
       {open && <Detail e={open} onClose={() => setOpen(null)} />}
+
+      {editing && <Sheet title="Edit event" onClose={()=>setEditing(null)}>
+        <Field l="Event code"><input value={f.code} onChange={e=>setF({...f,code:e.target.value})}/></Field>
+        <Field l="Event name"><input value={f.name} onChange={e=>setF({...f,name:e.target.value})}/></Field>
+        <Field l="Department"><input value={f.department} onChange={e=>setF({...f,department:e.target.value})}/></Field>
+        <p className="mu small">Event code must remain unique. Events with operational history are archived rather than deleted.</p>
+        <Err e={update.error}/><button className="btn block" disabled={!f.code.trim()||!f.name.trim()||update.isPending} onClick={()=>update.mutate()}>{update.isPending?"Saving…":"Save changes"}</button>
+      </Sheet>}
 
       {add && (
         <Sheet title="New event" onClose={() => setAdd(false)}>

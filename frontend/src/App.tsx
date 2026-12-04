@@ -6,13 +6,14 @@ import { useMe } from "./me";
 import { BrandLogo, Err, Field, Icon } from "./ui";
 import Home from "./pages/Home";
 const Tasks = lazy(() => import("./pages/Tasks"));
-const Documents = lazy(() => import("./pages/Documents"));
 const Readiness = lazy(() => import("./pages/Readiness"));
 const Verticals = lazy(() => import("./pages/Verticals"));
 const EventData = lazy(() => import("./pages/EventData"));
+const CommandCenter = lazy(() => import("./pages/CommandCenter"));
 
 const Calendar = lazy(() => import("./pages/Calendar"));
 const Duties = lazy(() => import("./pages/Duties"));
+const Staffing = lazy(() => import("./pages/Staffing"));
 const Issues = lazy(() => import("./pages/Issues"));
 const More = lazy(() => import("./pages/More"));
 const Team = lazy(() => import("./pages/Team"));
@@ -117,8 +118,8 @@ function ShellHeader() {
 }
 
 const navGroups = [
-  { label: "WORKSPACE", items: [{to:"/",label:"Overview",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"},{to:"/documents",label:"Documents",icon:"file"},{to:"/registration-data",label:"Registration data",icon:"users"}] },
-  { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Duty roster",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/verticals",label:"Verticals",icon:"users"}] },
+  { label: "WORKSPACE", items: [{to:"/command-center",label:"Command centre",icon:"shield"},{to:"/",label:"Overview",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"},{to:"/registration-data",label:"Registration data",icon:"users"}] },
+  { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Duty roster",icon:"users"},{to:"/staffing",label:"Staffing control",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/verticals",label:"Verticals",icon:"users"}] },
   { label: "ADMINISTRATION", items: [{to:"/team",label:"People & access",icon:"user"},{to:"/exports",label:"Reports & exports",icon:"file"},{to:"/audit",label:"Activity log",icon:"shield"},{to:"/import",label:"Import data",icon:"plus"}] }
 ];
 function DesktopSidebar(){return <aside className="desktop-sidebar"><div className="sidebar-brand"><span className="sidebar-mark"><BrandLogo size={28}/></span><div><b>Sports OMS</b><small>PARADOX · OPERATIONS</small></div></div>{navGroups.map(g=><div className="sidebar-group" key={g.label}><span className="sidebar-label">{g.label}</span>{g.items.map(it=><NavLink to={it.to} end={it.to==="/"} key={it.to}><Icon n={it.icon} s={18}/><span>{it.label}</span></NavLink>)}</div>)}<div className="sidebar-foot"><span className="live-dot"/> Operational workspace <small>Sports Department</small></div></aside>}
@@ -148,16 +149,17 @@ export default function App() {
                   }
                 >
                   <Routes>
+                    <Route path="command-center" element={<CommandCenter />} />
                     <Route index element={<Home />} />
                     <Route path="calendar" element={<Calendar />} />
                     <Route path="duties" element={<Duties />} />
+                    <Route path="staffing" element={<Staffing />} />
                     <Route path="issues" element={<Issues />} />
                     <Route path="more" element={<More />} />
                     <Route path="team" element={<Team />} />
                     <Route path="events" element={<Events />} />
                     <Route path="tasks" element={<Tasks />} />
-                    <Route path="documents" element={<Documents />} />
-                    <Route path="readiness" element={<Readiness />} />
+                                        <Route path="readiness" element={<Readiness />} />
                     <Route path="verticals" element={<Verticals />} />
                     <Route path="registration-data" element={<EventData />} />
                     <Route path="exports" element={<Exports />} />

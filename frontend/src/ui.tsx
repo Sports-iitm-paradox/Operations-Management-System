@@ -49,7 +49,7 @@ export const BrandLogo = ({ size = 26 }: { size?: number }) => (
       strokeLinecap="round"
       strokeLinejoin="round"
     />
-    <path d="M15 12H26" stroke="#2563eb" strokeWidth="3.2" strokeLinecap="round" />
+    <path d="M15 12H26" stroke="#b64e2b" strokeWidth="3.2" strokeLinecap="round" />
   </svg>
 );
 
