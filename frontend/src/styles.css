@@ -2223,3 +2223,39 @@ button:focus-visible,a:focus-visible,[role=button]:focus-visible{
  .shell>.app-column>main{padding:24px 20px 40px!important;max-width:none!important}
  .tabs{display:none!important}
 }
+
+
+/* v16 visual regression fixes: enforce the neutral/navy product palette. */
+.hero-duty {
+  background: linear-gradient(125deg, #14243a 0%, #1b3553 68%, #244665 100%);
+  box-shadow: 0 12px 28px rgba(20, 38, 62, .14);
+}
+.cc-page {
+  --cc-ink: #172436;
+  --cc-muted: #5d6c7e;
+  --cc-line: #dfe5ed;
+  --cc-paper: #f5f7fa;
+  --cc-accent: #1769d2;
+}
+.cc-hero {
+  background: linear-gradient(115deg, #17283d 0%, #203b58 100%);
+  color: #f7f9fc;
+}
+.cc-hero h1 {
+  color: #f7f9fc;
+}
+.cc-hero p { color: #d2dce8; }
+.cc-date { color: #b9c8d9; }
+.cc-hero .cc-eyebrow { color: #c6d7eb; }
+.cc-btn-primary { background: #1769d2; color: #fff; }
+.cc-btn-light { color: #f7f9fc; border-color: #ffffff35; background: #ffffff12; }
+
+/* Readiness is part of the same navy/blue system, not a green legacy island. */
+.readiness-hero {
+  background: linear-gradient(115deg, #17283d 0%, #203b58 100%);
+  color: #f7f9fc;
+}
+.readiness-hero span { color: #c6d7eb; }
+.readiness-hero p { color: #d2dce8; }
+.readiness-ring div { background: #203b58; color: #f7f9fc; }
+.milestone.complete .milestone-index { background: #e7effb; color: #1769d2; }
