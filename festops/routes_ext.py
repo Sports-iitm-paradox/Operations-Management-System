@@ -1,0 +1,364 @@
+"""New endpoints for Verticals, Tasks, Documents, the Readiness Tracker,
+and Registration & Data Management.
+
+Kept as a SEPARATE router (rather than growing main.py further) so the
+only change needed in main.py is:
+
+    from .routes_ext import api_ext
+    app.include_router(api_ext)
+
+See INTEGRATION.md in this package for the exact diff, the new
+security.py POLICY entries this router depends on, and the migration
+note.
+"""
+import datetime as dt
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
+
+from .models import Event, User
+from .models_ext import (
+    Document, DocumentVersion, Participant, Task, TaskComment, TaskDependency,
+    Team, Vertical, Winner,
+)
+from .security import MANAGE, current_user, get_db, require
+from .services import row
+from .services_ext import mark_milestone, readiness_score
+
+api_ext = APIRouter(prefix="/api/v1")
+
+
+def get_or_404(db, model, id_):
+    o = db.get(model, id_)
+    if not o:
+        raise HTTPException(404, "Not found")
+    return o
+
+
+def commit(db):
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Conflicts with existing data")
+
+
+def page(q, limit, offset):
+    return q.limit(min(max(limit, 1), 200)).offset(max(offset, 0)).all()
+
+
+# ---------------- Pydantic bodies ----------------
+
+class VerticalIn(BaseModel):
+    name: str = Field(min_length=1, max_length=150)
+    description: str | None = None
+    lead_user_id: str | None = None
+
+
+class VerticalPatch(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    lead_user_id: str | None = None
+
+
+class TaskIn(BaseModel):
+    title: str = Field(min_length=3, max_length=250)
+    description: str = Field(min_length=1)
+    event_id: str | None = None
+    vertical_id: str | None = None
+    assigned_to: str | None = None
+    priority: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] = "MEDIUM"
+    deadline: dt.datetime | None = None
+
+
+class TaskPatch(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    assigned_to: str | None = None
+    priority: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] | None = None
+    deadline: dt.datetime | None = None
+
+
+class TaskStatusIn(BaseModel):
+    status: Literal["OPEN", "IN_PROGRESS", "BLOCKED", "DONE", "CANCELLED"]
+
+
+class TaskCommentIn(BaseModel):
+    comment: str = Field(min_length=1)
+
+
+class TaskDependencyIn(BaseModel):
+    depends_on_task_id: str
+
+
+class DocumentIn(BaseModel):
+    event_id: str | None = None
+    kind: Literal["RULEBOOK", "FAQ", "GUIDELINE", "DESCRIPTION", "WEBSITE_CONTENT", "OPERATIONAL", "OTHER"]
+    title: str = Field(min_length=1, max_length=250)
+    content: str = Field(min_length=1)
+
+
+class DocumentPatch(BaseModel):
+    title: str | None = None
+    content: str | None = None
+    status: Literal["DRAFT", "PUBLISHED", "ARCHIVED"] | None = None
+
+
+class TeamIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class ParticipantIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    team_id: str | None = None
+    details: dict | None = None
+
+
+class WinnerIn(BaseModel):
+    category: str = Field(min_length=1, max_length=100)
+    team_id: str | None = None
+    participant_id: str | None = None
+    position: int | None = None
+
+
+# ---------------- Verticals (Module 6) ----------------
+
+@api_ext.get("/verticals")
+def list_verticals(db=Depends(get_db), u=Depends(current_user)):
+    return [row(v) for v in db.query(Vertical).order_by(Vertical.name).all()]
+
+
+@api_ext.post("/verticals", status_code=201)
+def create_vertical(b: VerticalIn, db=Depends(get_db), u=Depends(require("vertical.manage"))):
+    v = Vertical(**b.model_dump())
+    db.add(v)
+    commit(db)
+    return row(v)
+
+
+@api_ext.patch("/verticals/{vid}")
+def update_vertical(vid: str, b: VerticalPatch, db=Depends(get_db), u=Depends(require("vertical.manage"))):
+    v = get_or_404(db, Vertical, vid)
+    for k, val in b.model_dump(exclude_unset=True).items():
+        setattr(v, k, val)
+    commit(db)
+    return row(v)
+
+
+# ---------------- Tasks (Module 4) ----------------
+
+@api_ext.get("/tasks")
+def list_tasks(
+    event_id: str | None = None,
+    vertical_id: str | None = None,
+    status: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    db=Depends(get_db),
+    u=Depends(current_user),
+):
+    q = db.query(Task).order_by(Task.deadline.is_(None), Task.deadline)
+    # Non-managers only ever see their own tasks — mirrors visible_events()'s
+    # pattern of narrowing a query for lower-ranked roles rather than
+    # exposing a separate "my tasks" endpoint.
+    if u.role not in MANAGE:
+        q = q.filter(Task.assigned_to == u.id)
+    if event_id:
+        q = q.filter(Task.event_id == event_id)
+    if vertical_id:
+        q = q.filter(Task.vertical_id == vertical_id)
+    if status:
+        q = q.filter(Task.status == status)
+    return [row(t) for t in page(q, limit, offset)]
+
+
+@api_ext.post("/tasks", status_code=201)
+def create_task(b: TaskIn, db=Depends(get_db), u=Depends(require("task.create"))):
+    t = Task(**b.model_dump(), assigned_by=u.id, status="OPEN")
+    db.add(t)
+    commit(db)
+    return row(t)
+
+
+@api_ext.get("/tasks/{tid}")
+def get_task(tid: str, db=Depends(get_db), u=Depends(current_user)):
+    t = get_or_404(db, Task, tid)
+    if u.role not in MANAGE and t.assigned_to != u.id:
+        raise HTTPException(403, "You do not have permission for this action")
+    return row(t)
+
+
+@api_ext.patch("/tasks/{tid}")
+def update_task(tid: str, b: TaskPatch, db=Depends(get_db), u=Depends(require("task.create"))):
+    t = get_or_404(db, Task, tid)
+    for k, val in b.model_dump(exclude_unset=True).items():
+        setattr(t, k, val)
+    commit(db)
+    return row(t)
+
+
+@api_ext.post("/tasks/{tid}/status")
+def set_task_status(tid: str, b: TaskStatusIn, db=Depends(get_db), u=Depends(current_user)):
+    t = get_or_404(db, Task, tid)
+    # The assignee may move their own task; anyone else needs MANAGE —
+    # same "owner-or-manager" shape as festops.services.permitted() for
+    # issues, kept simple since tasks have no separation-of-duties rule.
+    if u.role not in MANAGE and t.assigned_to != u.id:
+        raise HTTPException(403, "You do not have permission for this action")
+    t.status = b.status
+    t.completed_at = now_if_done(b.status)
+    commit(db)
+    return row(t)
+
+
+def now_if_done(status: str):
+    from .models import now
+    return now() if status == "DONE" else None
+
+
+@api_ext.get("/tasks/{tid}/comments")
+def list_task_comments(tid: str, db=Depends(get_db), u=Depends(current_user)):
+    get_or_404(db, Task, tid)
+    return [row(c) for c in db.query(TaskComment).filter_by(task_id=tid).order_by(TaskComment.created_at).all()]
+
+
+@api_ext.post("/tasks/{tid}/comments", status_code=201)
+def add_task_comment(tid: str, b: TaskCommentIn, db=Depends(get_db), u=Depends(current_user)):
+    t = get_or_404(db, Task, tid)
+    if u.role not in MANAGE and t.assigned_to != u.id:
+        raise HTTPException(403, "You do not have permission for this action")
+    c = TaskComment(task_id=tid, author_id=u.id, comment=b.comment)
+    db.add(c)
+    commit(db)
+    return row(c)
+
+
+@api_ext.post("/tasks/{tid}/dependencies", status_code=201)
+def add_task_dependency(tid: str, b: TaskDependencyIn, db=Depends(get_db), u=Depends(require("task.create"))):
+    get_or_404(db, Task, tid)
+    get_or_404(db, Task, b.depends_on_task_id)
+    db.add(TaskDependency(task_id=tid, depends_on_task_id=b.depends_on_task_id))
+    commit(db)
+    return {"task_id": tid, "depends_on_task_id": b.depends_on_task_id}
+
+
+@api_ext.get("/tasks/{tid}/dependencies")
+def list_task_dependencies(tid: str, db=Depends(get_db), u=Depends(current_user)):
+    get_or_404(db, Task, tid)
+    return [d.depends_on_task_id for d in db.query(TaskDependency).filter_by(task_id=tid).all()]
+
+
+# ---------------- Readiness Tracker (Module 5) ----------------
+
+@api_ext.get("/events/{eid}/readiness")
+def get_readiness(eid: str, db=Depends(get_db), u=Depends(current_user)):
+    get_or_404(db, Event, eid)
+    return readiness_score(db, eid)
+
+
+@api_ext.post("/events/{eid}/milestones/{kind}/complete")
+def complete_milestone(eid: str, kind: str, db=Depends(get_db), u=Depends(require("event.write"))):
+    get_or_404(db, Event, eid)
+    from .models_ext import MILESTONE_KINDS
+    if kind not in MILESTONE_KINDS:
+        raise HTTPException(422, "Unknown milestone")
+    mark_milestone(db, eid, kind)
+    commit(db)
+    return readiness_score(db, eid)
+
+
+# ---------------- Document Repository (Modules 2 & 8) ----------------
+
+@api_ext.get("/documents")
+def list_documents(event_id: str | None = None, kind: str | None = None, db=Depends(get_db), u=Depends(current_user)):
+    q = db.query(Document).order_by(Document.title)
+    if event_id:
+        q = q.filter(Document.event_id == event_id)
+    if kind:
+        q = q.filter(Document.kind == kind)
+    return [row(d) for d in q.all()]
+
+
+@api_ext.post("/documents", status_code=201)
+def create_document(b: DocumentIn, db=Depends(get_db), u=Depends(require("document.write"))):
+    d = Document(**b.model_dump(), created_by=u.id, version=1, status="DRAFT")
+    db.add(d)
+    commit(db)
+    return row(d)
+
+
+@api_ext.get("/documents/{did}")
+def get_document(did: str, db=Depends(get_db), u=Depends(current_user)):
+    return row(get_or_404(db, Document, did))
+
+
+@api_ext.patch("/documents/{did}")
+def update_document(did: str, b: DocumentPatch, db=Depends(get_db), u=Depends(require("document.write"))):
+    d = get_or_404(db, Document, did)
+    # Snapshot the pre-edit content so version history is traceable, per
+    # the doc's "Version history and document status should be
+    # maintained to ensure traceability."
+    if b.content is not None and b.content != d.content:
+        db.add(DocumentVersion(document_id=d.id, content=d.content, version=d.version, edited_by=u.id))
+        d.version += 1
+    from .models import now
+    for k, val in b.model_dump(exclude_unset=True).items():
+        setattr(d, k, val)
+    d.updated_at = now()
+    commit(db)
+    return row(d)
+
+
+@api_ext.get("/documents/{did}/versions")
+def list_document_versions(did: str, db=Depends(get_db), u=Depends(current_user)):
+    get_or_404(db, Document, did)
+    return [row(v) for v in db.query(DocumentVersion).filter_by(document_id=did).order_by(DocumentVersion.version.desc()).all()]
+
+
+# ---------------- Registration & Data Management (Module 7) ----------------
+
+@api_ext.get("/events/{eid}/teams")
+def list_teams(eid: str, db=Depends(get_db), u=Depends(current_user)):
+    get_or_404(db, Event, eid)
+    return [row(t) for t in db.query(Team).filter_by(event_id=eid).order_by(Team.name).all()]
+
+
+@api_ext.post("/events/{eid}/teams", status_code=201)
+def create_team(eid: str, b: TeamIn, db=Depends(get_db), u=Depends(require("registration.write"))):
+    get_or_404(db, Event, eid)
+    t = Team(event_id=eid, name=b.name)
+    db.add(t)
+    commit(db)
+    return row(t)
+
+
+@api_ext.get("/events/{eid}/participants")
+def list_participants(eid: str, db=Depends(get_db), u=Depends(current_user)):
+    get_or_404(db, Event, eid)
+    return [row(p) for p in db.query(Participant).filter_by(event_id=eid).order_by(Participant.name).all()]
+
+
+@api_ext.post("/events/{eid}/participants", status_code=201)
+def create_participant(eid: str, b: ParticipantIn, db=Depends(get_db), u=Depends(require("registration.write"))):
+    get_or_404(db, Event, eid)
+    p = Participant(event_id=eid, **b.model_dump())
+    db.add(p)
+    commit(db)
+    return row(p)
+
+
+@api_ext.get("/events/{eid}/winners")
+def list_winners(eid: str, db=Depends(get_db), u=Depends(current_user)):
+    get_or_404(db, Event, eid)
+    return [row(w) for w in db.query(Winner).filter_by(event_id=eid).all()]
+
+
+@api_ext.post("/events/{eid}/winners", status_code=201)
+def create_winner(eid: str, b: WinnerIn, db=Depends(get_db), u=Depends(require("registration.write"))):
+    get_or_404(db, Event, eid)
+    w = Winner(event_id=eid, **b.model_dump())
+    db.add(w)
+    commit(db)
+    return row(w)

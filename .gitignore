@@ -1,0 +1,12 @@
+.env
+*.db
+__pycache__/
+node_modules/
+frontend/dist/
+.venv/
+*.db
+playwright-report/
+test-results/
+mobile-app/node_modules/
+mobile-app/.expo/
+mobile-app/dist/

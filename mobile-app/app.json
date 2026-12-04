@@ -1,0 +1,38 @@
+{
+  "expo": {
+    "name": "Sports OMS",
+    "slug": "sports-oms-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#0F172A"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.paradox.sportsoms"
+    },
+    "android": {
+      "package": "com.paradox.sportsoms",
+      "permissions": [
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE"
+      ]
+    },
+    "extra": {
+      "apiBaseUrl": "https://sports-oms.vercel.app/api/v1"
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Sports OMS to access your photos to attach them to issues.",
+          "cameraPermission": "Allow Sports OMS to use the camera to attach photos to issues."
+        }
+      ]
+    ]
+  }
+}

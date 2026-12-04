@@ -1,0 +1,168 @@
+"""New tables for the modules the original schema doesn't cover:
+Verticals (Module 6), Tasks (Module 4), Documents (Module 2/8), and
+Registration & Data Management (Module 7) — plus the milestone rows that
+back the Event Readiness Tracker (Module 5).
+
+Imports the same Base/helpers from festops.models so these tables share
+the identical engine, session, and column-helper conventions as the rest
+of the schema (PK/FK/S/D helpers, now()/uid() defaults).
+"""
+import datetime as dt
+from sqlalchemy import Boolean, CheckConstraint, Index, Integer, JSON, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .models import Base, D, FK, PK, S, now
+
+
+class Vertical(Base):
+    __tablename__ = "verticals"
+    id: Mapped[str] = PK()
+    name: Mapped[str] = S(150, unique=True)
+    description: Mapped[str | None] = S(nullable=True)
+    lead_user_id: Mapped[str | None] = FK("users.id", nullable=True)
+    created_at = D(default=now)
+
+
+# --- Module 4: Task Management -------------------------------------------
+
+class Task(Base):
+    __tablename__ = "tasks"
+    id: Mapped[str] = PK()
+    title: Mapped[str] = S(250)
+    description: Mapped[str] = S()
+    # Both nullable: a task can be department-wide, event-scoped, vertical-
+    # scoped, or both — matches the doc's "every operational activity...
+    # represented as a task" while staying optional like Issue.session_id.
+    event_id: Mapped[str | None] = FK("events.id", nullable=True, index=True)
+    vertical_id: Mapped[str | None] = FK("verticals.id", nullable=True, index=True)
+    assigned_to: Mapped[str | None] = FK("users.id", nullable=True, index=True)
+    assigned_by: Mapped[str | None] = FK("users.id", nullable=True)
+    priority: Mapped[str] = S(10, default="MEDIUM")
+    status: Mapped[str] = S(20, default="OPEN", index=True)
+    deadline = D(nullable=True)
+    created_at = D(default=now)
+    completed_at = D(nullable=True)
+    __table_args__ = (
+        CheckConstraint("priority in ('LOW','MEDIUM','HIGH','CRITICAL')", name="ck_task_priority"),
+        CheckConstraint("status in ('OPEN','IN_PROGRESS','BLOCKED','DONE','CANCELLED')", name="ck_task_status"),
+        Index("ix_tasks_assignee_status", "assigned_to", "status"),
+    )
+
+
+class TaskDependency(Base):
+    """Doc requirement: tasks support 'Dependencies'. Kept as a plain
+    predecessor/successor edge — no cycle detection, matching how the rest
+    of this schema favors simple constraints over heavy validation logic."""
+    __tablename__ = "task_dependencies"
+    task_id: Mapped[str] = FK("tasks.id", primary_key=True)
+    depends_on_task_id: Mapped[str] = FK("tasks.id", primary_key=True)
+
+
+class TaskComment(Base):
+    __tablename__ = "task_comments"
+    id: Mapped[str] = PK()
+    task_id: Mapped[str] = FK("tasks.id", index=True)
+    author_id: Mapped[str | None] = FK("users.id", nullable=True)
+    comment: Mapped[str] = S()
+    created_at = D(default=now)
+
+
+# --- Module 5: Event Readiness Tracker ------------------------------------
+
+MILESTONE_KINDS = (
+    "RULEBOOK", "FAQ", "REQUIREMENTS", "MULTIMEDIA",
+    "VENUE", "REFEREE", "REGISTRATION", "DATA_SUBMISSION",
+)
+
+
+class EventMilestone(Base):
+    """One row per (event, milestone kind). Readiness score = percentage of
+    these marked completed — see services_ext.readiness_score()."""
+    __tablename__ = "event_milestones"
+    id: Mapped[str] = PK()
+    event_id: Mapped[str] = FK("events.id", index=True)
+    kind: Mapped[str] = S(30)
+    completed: Mapped[bool] = mapped_column(Boolean, default=False)
+    completed_at = D(nullable=True)
+    __table_args__ = (
+        UniqueConstraint("event_id", "kind", name="uq_milestone_event_kind"),
+        CheckConstraint(
+            "kind in ('RULEBOOK','FAQ','REQUIREMENTS','MULTIMEDIA','VENUE','REFEREE','REGISTRATION','DATA_SUBMISSION')",
+            name="ck_milestone_kind",
+        ),
+    )
+
+
+# --- Module 2 (rulebook/FAQ/description) + Module 8: Document Repository -
+
+class Document(Base):
+    """Covers the Event Workspace's rulebook/FAQs/description/website
+    content AND the standalone Document Repository — one table, since both
+    are "a titled body of text with a kind and a status" in this schema.
+    event_id nullable = a department-wide document (guideline, etc.)."""
+    __tablename__ = "documents"
+    id: Mapped[str] = PK()
+    event_id: Mapped[str | None] = FK("events.id", nullable=True, index=True)
+    kind: Mapped[str] = S(30)
+    title: Mapped[str] = S(250)
+    content: Mapped[str] = S()
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = S(20, default="DRAFT")
+    created_by: Mapped[str | None] = FK("users.id", nullable=True)
+    created_at = D(default=now)
+    updated_at = D(default=now)
+    __table_args__ = (
+        CheckConstraint(
+            "kind in ('RULEBOOK','FAQ','GUIDELINE','DESCRIPTION','WEBSITE_CONTENT','OPERATIONAL','OTHER')",
+            name="ck_doc_kind",
+        ),
+        CheckConstraint("status in ('DRAFT','PUBLISHED','ARCHIVED')", name="ck_doc_status"),
+    )
+
+
+class DocumentVersion(Base):
+    """Snapshot of a Document's content taken immediately before each edit
+    — satisfies the doc's "version history... maintained to ensure
+    traceability" without mutating the audit_logs table's shape."""
+    __tablename__ = "document_versions"
+    id: Mapped[str] = PK()
+    document_id: Mapped[str] = FK("documents.id", index=True)
+    content: Mapped[str] = S()
+    version: Mapped[int] = mapped_column(Integer)
+    edited_by: Mapped[str | None] = FK("users.id", nullable=True)
+    created_at = D(default=now)
+
+
+# --- Module 7: Registration & Data Management -----------------------------
+
+class Team(Base):
+    __tablename__ = "teams"
+    id: Mapped[str] = PK()
+    event_id: Mapped[str] = FK("events.id", index=True)
+    name: Mapped[str] = S(200)
+    created_at = D(default=now)
+    __table_args__ = (UniqueConstraint("event_id", "name", name="uq_team_event_name"),)
+
+
+class Participant(Base):
+    __tablename__ = "participants"
+    id: Mapped[str] = PK()
+    event_id: Mapped[str] = FK("events.id", index=True)
+    team_id: Mapped[str | None] = FK("teams.id", nullable=True)
+    name: Mapped[str] = S(200)
+    # Free-form registration fields (college, phone, category, etc.) vary
+    # too much per sport to model as columns — same escape hatch the
+    # original schema uses for Audit.before/after.
+    details = mapped_column(JSON, nullable=True)
+    registered_at = D(default=now)
+
+
+class Winner(Base):
+    __tablename__ = "winners"
+    id: Mapped[str] = PK()
+    event_id: Mapped[str] = FK("events.id", index=True)
+    category: Mapped[str] = S(100)
+    team_id: Mapped[str | None] = FK("teams.id", nullable=True)
+    participant_id: Mapped[str | None] = FK("participants.id", nullable=True)
+    position: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at = D(default=now)

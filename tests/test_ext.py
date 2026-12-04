@@ -1,0 +1,221 @@
+"""Tests for the extension router (verticals, tasks, readiness tracker,
+document repository, registration & data management).
+
+Mirrors tests/test_core.py's exact conventions: an in-memory-equivalent
+SQLite file DB spun up fresh per module, a TestClient against the real
+`festops.main.app`, and the same H(role_key) bearer-token helper. Written
+to be dropped into this repo's tests/ folder and run with:
+
+    pytest tests/test_ext.py -v
+
+This file has NOT been executed — I don't have sqlalchemy/a database in
+my own sandbox. Run it for real before trusting these endpoints.
+"""
+import datetime as dt
+import os
+import tempfile
+
+os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/t_ext.db"
+
+import pytest
+from fastapi.testclient import TestClient
+
+from festops.main import app
+from festops.models import Base, Event, EventScope, EventSession, SessionLocal, User, engine, now
+from festops.models_ext import Document, EventMilestone, Task, Vertical
+from festops.security import hash_pw
+
+PW = "correct-horse-battery"
+
+
+@pytest.fixture(scope="module")
+def env():
+    Base.metadata.create_all(engine)
+    db = SessionLocal()
+    ids = {}
+    for k, r in dict(
+        core="CORE", dep="DEPUTY_CORE", sup="SUPER_COORDINATOR",
+        co="COORDINATOR", v1="VOLUNTEER", v2="VOLUNTEER",
+    ).items():
+        u = User(email=f"{k}@text.invalid", name=k, role=r, pw_hash=hash_pw(PW))
+        db.add(u)
+        db.flush()
+        ids[k] = u.id
+
+    e1 = Event(code="EXT1", name="Extension Event", status="ACTIVE")
+    db.add(e1)
+    db.flush()
+    t = now().replace(microsecond=0)
+    s1 = EventSession(event_id=e1.id, stage="Finals", starts_at=t, ends_at=t + dt.timedelta(hours=1))
+    db.add(s1)
+    db.flush()
+    db.add(EventScope(user_id=ids["co"], event_id=e1.id))
+    db.commit()
+    ids.update(e1=e1.id, s1=s1.id)
+    return ids
+
+
+c = TestClient(app)
+
+
+def H(k):
+    return {"Authorization": "Bearer " + c.post(
+        "/api/v1/auth/login", json={"email": f"{k}@text.invalid", "password": PW}
+    ).json()["access_token"]}
+
+
+# ---------------- Verticals ----------------
+
+def test_vertical_create_requires_core_or_deputy(env):
+    body = {"name": "Outdoor Sports"}
+    assert c.post("/api/v1/verticals", json=body, headers=H("co")).status_code == 403
+    assert c.post("/api/v1/verticals", json=body, headers=H("v1")).status_code == 403
+    r = c.post("/api/v1/verticals", json=body, headers=H("dep"))
+    assert r.status_code == 201
+    assert r.json()["name"] == "Outdoor Sports"
+
+
+def test_vertical_list_open_to_all_authenticated(env):
+    assert c.get("/api/v1/verticals", headers=H("v1")).status_code == 200
+    assert c.get("/api/v1/verticals").status_code == 401
+
+
+def test_vertical_duplicate_name_conflicts(env):
+    body = {"name": "Duplicate Vertical"}
+    assert c.post("/api/v1/verticals", json=body, headers=H("core")).status_code == 201
+    assert c.post("/api/v1/verticals", json=body, headers=H("core")).status_code == 409
+
+
+# ---------------- Tasks ----------------
+
+def test_task_create_and_self_scoped_list(env):
+    body = {"title": "Confirm referees", "description": "Call all 3 referees", "event_id": env["e1"], "priority": "HIGH"}
+    assert c.post("/api/v1/tasks", json=body, headers=H("v1")).status_code == 403  # volunteers can't create
+    r = c.post("/api/v1/tasks", json=body, headers=H("co"))
+    assert r.status_code == 201
+    tid = r.json()["id"]
+
+    # Assign it to v1, then confirm v1 sees only their own tasks
+    assert c.patch(f"/api/v1/tasks/{tid}", json={"assigned_to": env["v1"]}, headers=H("co")).status_code == 200
+    mine = c.get("/api/v1/tasks", headers=H("v1")).json()
+    assert len(mine) == 1 and mine[0]["id"] == tid
+
+    # v2 (a different volunteer, nothing assigned) sees nothing
+    assert c.get("/api/v1/tasks", headers=H("v2")).json() == []
+
+    # Manager sees everything regardless of assignee
+    assert any(t["id"] == tid for t in c.get("/api/v1/tasks", headers=H("core")).json())
+
+
+def test_task_status_change_owner_or_manager_only(env):
+    body = {"title": "Set up scoreboard", "description": "Mount and wire the scoreboard", "assigned_to": env["v2"], "priority": "MEDIUM"}
+    tid = c.post("/api/v1/tasks", json=body, headers=H("co")).json()["id"]
+
+    assert c.post(f"/api/v1/tasks/{tid}/status", json={"status": "DONE"}, headers=H("v1")).status_code == 403
+    assert c.post(f"/api/v1/tasks/{tid}/status", json={"status": "DONE"}, headers=H("v2")).status_code == 200
+    assert c.get(f"/api/v1/tasks/{tid}", headers=H("co")).json()["completed_at"] is not None
+
+
+def test_task_comment_requires_assignee_or_manager(env):
+    body = {"title": "Print banners", "description": "50 banners for the finals", "assigned_to": env["v1"]}
+    tid = c.post("/api/v1/tasks", json=body, headers=H("co")).json()["id"]
+
+    assert c.post(f"/api/v1/tasks/{tid}/comments", json={"comment": "Not my task"}, headers=H("v2")).status_code == 403
+    r = c.post(f"/api/v1/tasks/{tid}/comments", json={"comment": "Ordered from the usual vendor"}, headers=H("v1"))
+    assert r.status_code == 201
+    assert len(c.get(f"/api/v1/tasks/{tid}/comments", headers=H("co")).json()) == 1
+
+
+def test_task_dependency_link(env):
+    a = c.post("/api/v1/tasks", json={"title": "Book venue", "description": "x"}, headers=H("co")).json()["id"]
+    b = c.post("/api/v1/tasks", json={"title": "Set up venue", "description": "x"}, headers=H("co")).json()["id"]
+    assert c.post(f"/api/v1/tasks/{b}/dependencies", json={"depends_on_task_id": a}, headers=H("co")).status_code == 201
+    assert c.get(f"/api/v1/tasks/{b}/dependencies", headers=H("co")).json() == [a]
+
+
+def test_task_priority_validation(env):
+    bad = {"title": "Valid title", "description": "x", "priority": "URGENT"}
+    assert c.post("/api/v1/tasks", json=bad, headers=H("co")).status_code == 422
+
+
+# ---------------- Readiness Tracker ----------------
+
+def test_readiness_starts_at_zero_and_increments(env):
+    r0 = c.get(f"/api/v1/events/{env['e1']}/readiness", headers=H("v1")).json()
+    assert r0["score"] == 0 and len(r0["milestones"]) == 8
+
+    assert c.post(f"/api/v1/events/{env['e1']}/milestones/RULEBOOK/complete", headers=H("v1")).status_code == 403
+    r1 = c.post(f"/api/v1/events/{env['e1']}/milestones/RULEBOOK/complete", headers=H("dep")).json()
+    # Python's round() uses banker's rounding: round(12.5) == 12, not 13.
+    # 1 of 8 milestones done -> round(100/8) == round(12.5) == 12.
+    assert r1["score"] == 12
+
+
+def test_readiness_milestone_complete_is_idempotent(env):
+    r1 = c.post(f"/api/v1/events/{env['e1']}/milestones/FAQ/complete", headers=H("core")).json()
+    r2 = c.post(f"/api/v1/events/{env['e1']}/milestones/FAQ/complete", headers=H("core")).json()
+    assert r1["score"] == r2["score"]  # re-marking the same milestone doesn't double count
+
+
+def test_readiness_rejects_unknown_milestone(env):
+    assert c.post(f"/api/v1/events/{env['e1']}/milestones/NOT_REAL/complete", headers=H("core")).status_code == 422
+
+
+# ---------------- Document Repository ----------------
+
+def test_document_create_edit_versions(env):
+    body = {"kind": "RULEBOOK", "title": "Football Rules 2026", "content": "Rule 1: ..."}
+    assert c.post("/api/v1/documents", json=body, headers=H("v1")).status_code == 403
+    r = c.post("/api/v1/documents", json=body, headers=H("co"))
+    assert r.status_code == 201 and r.json()["version"] == 1
+    did = r.json()["id"]
+
+    # Editing content snapshots the prior version and bumps the version number
+    updated = c.patch(f"/api/v1/documents/{did}", json={"content": "Rule 1: revised wording"}, headers=H("co")).json()
+    assert updated["version"] == 2
+    versions = c.get(f"/api/v1/documents/{did}/versions", headers=H("co")).json()
+    assert len(versions) == 1 and versions[0]["content"] == "Rule 1: ..." and versions[0]["version"] == 1
+
+    # A no-op edit (same content) must not create a spurious version row
+    c.patch(f"/api/v1/documents/{did}", json={"content": "Rule 1: revised wording"}, headers=H("co"))
+    assert len(c.get(f"/api/v1/documents/{did}/versions", headers=H("co")).json()) == 1
+
+
+def test_document_kind_validation(env):
+    bad = {"kind": "NOT_A_KIND", "title": "x", "content": "y"}
+    assert c.post("/api/v1/documents", json=bad, headers=H("co")).status_code == 422
+
+
+def test_document_reads_open_to_all(env):
+    did = c.post("/api/v1/documents", json={"kind": "FAQ", "title": "Common Questions", "content": "Q: ..."}, headers=H("co")).json()["id"]
+    assert c.get(f"/api/v1/documents/{did}", headers=H("v1")).status_code == 200
+    assert c.get("/api/v1/documents", headers=H("v1")).status_code == 200
+
+
+# ---------------- Registration & Data Management ----------------
+
+def test_team_participant_winner_flow(env):
+    assert c.post(f"/api/v1/events/{env['e1']}/teams", json={"name": "Team Alpha"}, headers=H("v1")).status_code == 403
+    team = c.post(f"/api/v1/events/{env['e1']}/teams", json={"name": "Team Alpha"}, headers=H("co")).json()
+
+    p = c.post(
+        f"/api/v1/events/{env['e1']}/participants",
+        json={"name": "Jordan Lee", "team_id": team["id"], "details": {"college": "IIT Madras"}},
+        headers=H("co"),
+    )
+    assert p.status_code == 201 and p.json()["details"]["college"] == "IIT Madras"
+
+    w = c.post(
+        f"/api/v1/events/{env['e1']}/winners",
+        json={"category": "1st place", "team_id": team["id"], "position": 1},
+        headers=H("co"),
+    )
+    assert w.status_code == 201
+
+    assert len(c.get(f"/api/v1/events/{env['e1']}/teams", headers=H("v1")).json()) == 1
+    assert len(c.get(f"/api/v1/events/{env['e1']}/winners", headers=H("v1")).json()) == 1
+
+
+def test_duplicate_team_name_conflicts(env):
+    c.post(f"/api/v1/events/{env['e1']}/teams", json={"name": "Unique Team"}, headers=H("core"))
+    assert c.post(f"/api/v1/events/{env['e1']}/teams", json={"name": "Unique Team"}, headers=H("core")).status_code == 409
