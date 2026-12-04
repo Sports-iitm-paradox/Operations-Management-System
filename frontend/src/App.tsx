@@ -113,7 +113,7 @@ function ShellHeader() {
 export default function App() {
   return (
     <Routes>
-      <Route path="/login" element={<Login />} />
+      <Route path="/login" element={hasToken() ? <Navigate to="/" replace /> : <Login />} />
       <Route
         path="/*"
         element={
@@ -141,6 +141,7 @@ export default function App() {
                     <Route path="exports" element={<Exports />} />
                     <Route path="audit" element={<Audit />} />
                     <Route path="import" element={<Import />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>
                 </Suspense>
               </main>

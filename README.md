@@ -42,3 +42,7 @@ cd ../mobile-app && npm install && npx expo start
 - Apply Alembic migrations before serving the newly integrated endpoints.
 - Validate role-based flows and mobile device permissions on a staging deployment.
 - The mobile bundle is a companion app; it does not replace the existing Vercel web frontend.
+
+## UI / routing patch
+
+See [Upgrade Notes v2](docs/UPGRADE_NOTES_V2.md) for the SPA hard-refresh fix, responsive shell improvements, regression test, and deployment smoke-test checklist.

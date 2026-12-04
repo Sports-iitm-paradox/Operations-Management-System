@@ -56,3 +56,12 @@ test("Core downloads an export and sees the audit trail", async ({ page }) => {
   const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "CSV" }).first().click()]); expect(dl.suggestedFilename()).toContain("issues");
   await tab(page, "More"); await page.getByRole("link", { name: /Audit log/ }).click(); await expect(page.getByText("duty.assign").first()).toBeVisible();
 });
+
+\ntest("authenticated deep links survive a hard reload", async ({ page }) => {
+  await login(page, CORE);
+  await tab(page, "Calendar");
+  await expect(page).toHaveURL(/\\/calendar$/);
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(page).toHaveURL(/\\/calendar$/);
+});
