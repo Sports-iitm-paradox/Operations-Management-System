@@ -2105,3 +2105,121 @@ html,body,#root{min-height:100%;background:var(--bg)}body{font-family:Inter,"Plu
 .connection-pill.is-offline i{background:#dc6237}
 .install-app-btn{border:1px solid #cfe1fb;background:#edf5ff;color:#126edc;border-radius:11px;padding:9px 12px;font-weight:750;font-size:12px;white-space:nowrap}
 @media(max-width:699px){.connection-pill{font-size:10px;padding:6px 8px}.install-app-btn{padding:8px 9px;font-size:11px}.top-actions{gap:6px}}
+
+/* V13: unified visual language and accessible contrast correction */
+:root{
+ color-scheme:light;
+ --bg:#f5f7fa!important; --bg-subtle:#edf1f5!important;
+ --card:#ffffff!important; --card-hover:#f8fafc!important;
+ --fg:#17212f!important; --fg-secondary:#344256!important;
+ --mu:#66758a!important; --mu-light:#8290a2!important;
+ --ln:#e2e8f0!important; --ln-dark:#cbd5e1!important;
+ --ac:#1769d2!important; --ac-hover:#1057b5!important;
+ --ac-subtle:#eaf2ff!important; --ac-text:#124f9f!important;
+ --ok:#16845b!important; --ok-subtle:#eaf7f0!important; --ok-text:#126744!important;
+ --bad:#c43d46!important; --bad-subtle:#fff0f1!important; --bad-text:#982b33!important;
+ --warn:#a86512!important; --warn-subtle:#fff6e6!important; --warn-text:#7d4a0b!important;
+ --info:#1769a8!important; --info-subtle:#eaf5ff!important; --info-text:#124f82!important;
+}
+html,body,#root,.shell,.app-column,.workspace{background:var(--bg)!important;color:var(--fg)!important}
+body{font-family:Inter,"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif!important;color:#17212f!important}
+h1,h2,h3,h4,h5,h6,.page-title,.page-head h1{color:#17212f!important}
+p,.subtitle,.page-head p,.description{color:#526176}
+small,.muted,.text-muted,.helper-text,.form-hint{color:#66758a}
+a{color:#175fb7}
+a:hover{color:#104c96}
+.card,.ops-card,.vertical-card,.document-row,.readiness-select,.milestone-list,
+.panel,.surface,.modal,.dialog,.dropdown-menu,.command-box,.table-wrap,
+.cc-metrics article,.cc-session,.cc-rail-card{
+ background:#fff!important;color:#17212f!important;border-color:#e2e8f0!important;
+}
+input,textarea,select,.form-control{
+ background:#fff!important;color:#17212f!important;border:1px solid #cbd5e1!important;
+}
+input::placeholder,textarea::placeholder{color:#8290a2!important;opacity:1}
+input:focus,textarea:focus,select:focus{
+ outline:3px solid #1769d226!important;border-color:#1769d2!important;
+}
+button{color:inherit}
+.btn,.btn-primary,button.primary,[type=submit]{
+ background:#1769d2!important;color:#fff!important;border-color:#1769d2!important;
+}
+.btn:hover,.btn-primary:hover,button.primary:hover,[type=submit]:hover{
+ background:#1057b5!important;border-color:#1057b5!important;
+}
+.btn-quiet,.btn-secondary,.btn-outline,button.secondary{
+ background:#fff!important;color:#344256!important;border:1px solid #cbd5e1!important;
+}
+.btn-danger,button.danger{background:#b8323b!important;color:white!important}
+table{color:#17212f!important;border-color:#e2e8f0!important}
+thead,th{background:#edf2f8!important;color:#344256!important}
+td{background:#fff!important;color:#344256!important;border-color:#e2e8f0!important}
+tr:hover td{background:#f7faff!important}
+.badge,.status-badge{font-weight:700}
+hr,.divider{border-color:#e2e8f0!important}
+.page-head .eyebrow,.eyebrow{color:#68788d!important}
+.sidebar-group a,.desktop-sidebar{color:#d8e4f2}
+.sidebar-group a.active{color:#fff!important}
+.top,.tabs{color:#17212f!important}
+.tabs a{color:#738197!important}
+.tabs a.active{color:#125bb5!important}
+.readiness-error{background:#fff2ef!important;color:#8e3028!important;border-color:#edc7bf!important}
+.cc-page{color:#17212f!important}
+.cc-muted,.cc-risk p,.cc-clear,.cc-session-meta{color:#5b687a!important}
+.cc-shortcuts>a{color:#344256!important}
+.cc-role-row span{color:#344256}
+.cc-session-time{background:#edf3fb!important;color:#344256!important}
+.connection-pill{color:#526176!important}
+@media(prefers-color-scheme:dark){
+ /* Keep one intentional light theme across devices; avoid OS preference changing contrast. */
+ :root{color-scheme:light}
+}
+
+/* V14 navigation architecture: one primary nav per breakpoint */
+@media(min-width:700px){
+  .app-column>.top{display:none!important}
+  .shell>.app-column{min-width:0}
+  .shell>.app-column>main{padding-top:30px!important}
+  .desktop-sidebar{z-index:40}
+}
+/* Mobile keeps a compact contextual header and bottom destination dock. */
+@media(max-width:699px){
+  .app-column>.top{display:flex!important;min-height:56px}
+  .top .brand-row{min-width:0}
+  .top .brand-text{white-space:nowrap}
+  .top-actions{margin-left:auto}
+}
+/* Fix legacy low-contrast and hard-coded common component styles */
+:root{
+ --text-primary:#17212f;--text-secondary:#526176;--text-muted:#66758a;
+ --surface:#fff;--surface-muted:#f5f7fa;--border:#e2e8f0;
+}
+label,.field-label,.form-label{color:#344256!important}
+legend{color:#17212f!important}
+pre,code{color:#344256}
+.disabled,.is-disabled{opacity:.62}
+[aria-disabled=true]{cursor:not-allowed}
+button:focus-visible,a:focus-visible,[role=button]:focus-visible{
+ outline:3px solid #1769d255!important;outline-offset:2px!important
+}
+@media(max-width:699px){
+ .page-head{flex-wrap:wrap}
+ .page-head>*{min-width:0}
+ .table-wrap{max-width:100%;overflow-x:auto}
+}
+
+/* V15: reconcile legacy <=899 stacked shell with tablet sidebar breakpoint */
+@media (min-width:700px) and (max-width:899px){
+ .shell{display:flex!important;flex-direction:row!important;max-width:none!important;width:100%!important;margin:0!important;border-radius:0!important}
+ .desktop-sidebar{display:flex!important;flex:0 0 76px!important;width:76px!important;padding:18px 8px!important;align-items:center}
+ .desktop-sidebar .sidebar-brand>div,.desktop-sidebar .sidebar-label,
+ .desktop-sidebar .sidebar-group a span,.desktop-sidebar .sidebar-foot small,
+ .desktop-sidebar .sidebar-foot{display:none!important}
+ .desktop-sidebar .sidebar-brand{justify-content:center;padding:0 0 20px}
+ .desktop-sidebar .sidebar-group{width:100%}
+ .desktop-sidebar .sidebar-group a{justify-content:center;padding:12px 6px;font-size:0}
+ .desktop-sidebar .sidebar-group a svg{flex:none}
+ .app-column{flex:1;min-width:0;width:calc(100% - 76px)}
+ .shell>.app-column>main{padding:24px 20px 40px!important;max-width:none!important}
+ .tabs{display:none!important}
+}

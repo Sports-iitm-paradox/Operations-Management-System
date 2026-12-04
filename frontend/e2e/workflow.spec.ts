@@ -65,3 +65,35 @@ test("Core downloads an export and sees the audit trail", async ({ page }) => {
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await expect(page).toHaveURL(/\\/calendar$/);
 });
+
+test("responsive shell has exactly one primary navigation per viewport", async ({ page }) => {
+  await login(page, CORE);
+  // Mobile: bottom dock visible, desktop rail absent; compact utility header remains.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".desktop-sidebar")).toBeHidden();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(page.locator(".app-column > .top")).toBeVisible();
+  // Tablet: icon rail is the primary nav; redundant header and bottom dock are absent.
+  await page.setViewportSize({ width: 820, height: 1024 });
+  await expect(page.locator(".desktop-sidebar")).toBeVisible();
+  await expect(page.locator(".app-column > .top")).toBeHidden();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeHidden();
+  await expect(page.locator(".shell")).toHaveCSS("display", "flex");
+  // Desktop: full rail, no redundant top navbar or mobile dock.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator(".desktop-sidebar")).toBeVisible();
+  await expect(page.locator(".app-column > .top")).toBeHidden();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeHidden();
+});
+
+test("primary routes render without uncaught page errors", async ({ page }) => {
+  await login(page, CORE);
+  const pageErrors: string[] = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  for (const route of ["/", "/command-center", "/events", "/readiness", "/tasks", "/calendar", "/duties", "/staffing", "/issues", "/verticals", "/team", "/exports", "/audit", "/import"]) {
+    await page.goto(route);
+    await expect(page.locator("main")).toBeVisible();
+    await expect(page.locator("body")).not.toContainText("Unexpected Application Error");
+  }
+  expect(pageErrors, "uncaught browser page errors").toEqual([]);
+});
