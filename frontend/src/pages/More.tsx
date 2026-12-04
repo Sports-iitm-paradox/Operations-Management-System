@@ -52,6 +52,15 @@ export default function More() {
         </div>
       </div>
 
+      {/* Department workspaces */}
+      <div className="menu">
+        <Link to="/tasks"><Icon n="duty" s={18}/><span style={{flex:1}}>Task board</span><Icon n="chevronRight" s={16} className="row-card-chevron"/></Link>
+        <Link to="/documents"><Icon n="file" s={18}/><span style={{flex:1}}>Document library</span><Icon n="chevronRight" s={16} className="row-card-chevron"/></Link>
+        <Link to="/readiness"><Icon n="check" s={18}/><span style={{flex:1}}>Event readiness</span><Icon n="chevronRight" s={16} className="row-card-chevron"/></Link>
+        <Link to="/verticals"><Icon n="users" s={18}/><span style={{flex:1}}>Vertical workspaces</span><Icon n="chevronRight" s={16} className="row-card-chevron"/></Link>
+        <Link to="/registration-data"><Icon n="users" s={18}/><span style={{flex:1}}>Registration data</span><Icon n="chevronRight" s={16} className="row-card-chevron"/></Link>
+      </div>
+
       {/* Grouped Management Menu */}
       <div className="menu">
         {MANAGERS.includes(me?.role) && (

@@ -44,6 +44,10 @@ def commit(db):
         db.rollback()
         raise HTTPException(409, "Conflicts with existing data")
 
+def audit_change(db, user, entity, entity_id, before, after):
+    db.add(Audit(actor_id=user.id, action="update", entity=entity, entity_id=str(entity_id),
+                 before=before, after=after, reason="Updated through OMS API"))
+
 
 def page(q, limit, offset):
     return q.limit(min(max(limit, 1), 200)).offset(max(offset, 0)).all()
@@ -76,6 +80,8 @@ class TaskIn(BaseModel):
 class TaskPatch(BaseModel):
     title: str | None = None
     description: str | None = None
+    event_id: str | None = None
+    vertical_id: str | None = None
     assigned_to: str | None = None
     priority: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] | None = None
     deadline: dt.datetime | None = None
@@ -118,6 +124,20 @@ class ParticipantIn(BaseModel):
 
 class WinnerIn(BaseModel):
     category: str = Field(min_length=1, max_length=100)
+    team_id: str | None = None
+    participant_id: str | None = None
+    position: int | None = None
+
+class TeamPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+
+class ParticipantPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    team_id: str | None = None
+    details: dict | None = None
+
+class WinnerPatch(BaseModel):
+    category: str | None = Field(default=None, min_length=1, max_length=100)
     team_id: str | None = None
     participant_id: str | None = None
     position: int | None = None
@@ -333,6 +353,16 @@ def create_team(eid: str, b: TeamIn, db=Depends(get_db), u=Depends(require("regi
     commit(db)
     return row(t)
 
+@api_ext.patch("/events/{eid}/teams/{team_id}")
+def update_team(eid: str, team_id: str, b: TeamPatch, db=Depends(get_db), u=Depends(require("registration.write"))):
+    t = get_or_404(db, Team, team_id)
+    if t.event_id != eid: raise HTTPException(404, "Team not found in event")
+    before = {'name': t.name}
+    for k, val in b.model_dump(exclude_unset=True).items(): setattr(t, k, val)
+    after = {'name': t.name}
+    audit_change(db, u, "team", t.id, before, after)
+    commit(db); return row(t)
+
 
 @api_ext.get("/events/{eid}/participants")
 def list_participants(eid: str, db=Depends(get_db), u=Depends(current_user)):
@@ -343,10 +373,26 @@ def list_participants(eid: str, db=Depends(get_db), u=Depends(current_user)):
 @api_ext.post("/events/{eid}/participants", status_code=201)
 def create_participant(eid: str, b: ParticipantIn, db=Depends(get_db), u=Depends(require("registration.write"))):
     get_or_404(db, Event, eid)
+    if b.team_id:
+        team = get_or_404(db, Team, b.team_id)
+        if team.event_id != eid: raise HTTPException(422, "Team belongs to a different event")
     p = Participant(event_id=eid, **b.model_dump())
     db.add(p)
     commit(db)
     return row(p)
+
+@api_ext.patch("/events/{eid}/participants/{participant_id}")
+def update_participant(eid: str, participant_id: str, b: ParticipantPatch, db=Depends(get_db), u=Depends(require("registration.write"))):
+    p = get_or_404(db, Participant, participant_id)
+    if p.event_id != eid: raise HTTPException(404, "Participant not found in event")
+    if b.team_id:
+        team = get_or_404(db, Team, b.team_id)
+        if team.event_id != eid: raise HTTPException(422, "Team belongs to a different event")
+    before = {'name': p.name, 'team_id': p.team_id, 'details': p.details}
+    for k, val in b.model_dump(exclude_unset=True).items(): setattr(p, k, val)
+    after = {'name': p.name, 'team_id': p.team_id, 'details': p.details}
+    audit_change(db, u, "participant", p.id, before, after)
+    commit(db); return row(p)
 
 
 @api_ext.get("/events/{eid}/winners")
@@ -358,10 +404,24 @@ def list_winners(eid: str, db=Depends(get_db), u=Depends(current_user)):
 @api_ext.post("/events/{eid}/winners", status_code=201)
 def create_winner(eid: str, b: WinnerIn, db=Depends(get_db), u=Depends(require("registration.write"))):
     get_or_404(db, Event, eid)
+    if b.team_id and get_or_404(db, Team, b.team_id).event_id != eid: raise HTTPException(422, "Team belongs to a different event")
+    if b.participant_id and get_or_404(db, Participant, b.participant_id).event_id != eid: raise HTTPException(422, "Participant belongs to a different event")
     w = Winner(event_id=eid, **b.model_dump())
     db.add(w)
     commit(db)
     return row(w)
+
+@api_ext.patch("/events/{eid}/winners/{winner_id}")
+def update_winner(eid: str, winner_id: str, b: WinnerPatch, db=Depends(get_db), u=Depends(require("registration.write"))):
+    w = get_or_404(db, Winner, winner_id)
+    if w.event_id != eid: raise HTTPException(404, "Winner record not found in event")
+    if b.team_id and get_or_404(db, Team, b.team_id).event_id != eid: raise HTTPException(422, "Team belongs to a different event")
+    if b.participant_id and get_or_404(db, Participant, b.participant_id).event_id != eid: raise HTTPException(422, "Participant belongs to a different event")
+    before = {'category': w.category, 'team_id': w.team_id, 'participant_id': w.participant_id, 'position': w.position}
+    for k, val in b.model_dump(exclude_unset=True).items(): setattr(w, k, val)
+    after = {'category': w.category, 'team_id': w.team_id, 'participant_id': w.participant_id, 'position': w.position}
+    audit_change(db, u, "winner", w.id, before, after)
+    commit(db); return row(w)
 
 
 # ---------------- Controlled CRUD deletion (manager-only, audit logged) ----------------
