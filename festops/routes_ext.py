@@ -25,6 +25,7 @@ from .models_ext import (
 )
 from .security import MANAGE, current_user, get_db, require
 from .services import row
+from . import services as sv
 from .services_ext import mark_milestone, readiness_score
 
 api_ext = APIRouter(prefix="/api/v1")
@@ -194,10 +195,23 @@ def list_tasks(
     return [row(t) for t in page(q, limit, offset)]
 
 
+def validate_task_refs(db, event_id, vertical_id, assigned_to):
+    if event_id:
+        get_or_404(db, Event, event_id)
+    if vertical_id:
+        get_or_404(db, Vertical, vertical_id)
+    if assigned_to:
+        person = get_or_404(db, User, assigned_to)
+        if not person.active:
+            raise HTTPException(422, "The selected assignee is inactive")
+
+
 @api_ext.post("/tasks", status_code=201)
 def create_task(b: TaskIn, db=Depends(get_db), u=Depends(require("task.create"))):
+    validate_task_refs(db, b.event_id, b.vertical_id, b.assigned_to)
     t = Task(**b.model_dump(), assigned_by=u.id, status="OPEN")
-    db.add(t)
+    db.add(t); db.flush()
+    sv.audit(db, u, "task.create", "task", t.id, None, {"title": t.title, "event_id": t.event_id, "vertical_id": t.vertical_id, "assigned_to": t.assigned_to, "priority": t.priority})
     commit(db)
     return row(t)
 
@@ -213,8 +227,12 @@ def get_task(tid: str, db=Depends(get_db), u=Depends(current_user)):
 @api_ext.patch("/tasks/{tid}")
 def update_task(tid: str, b: TaskPatch, db=Depends(get_db), u=Depends(require("task.create"))):
     t = get_or_404(db, Task, tid)
-    for k, val in b.model_dump(exclude_unset=True).items():
+    patch = b.model_dump(exclude_unset=True)
+    validate_task_refs(db, patch.get("event_id", t.event_id), patch.get("vertical_id", t.vertical_id), patch.get("assigned_to", t.assigned_to))
+    before = {k: getattr(t, k) for k in patch}
+    for k, val in patch.items():
         setattr(t, k, val)
+    sv.audit(db, u, "task.update", "task", t.id, before, patch)
     commit(db)
     return row(t)
 
@@ -227,8 +245,10 @@ def set_task_status(tid: str, b: TaskStatusIn, db=Depends(get_db), u=Depends(cur
     # issues, kept simple since tasks have no separation-of-duties rule.
     if u.role not in MANAGE and t.assigned_to != u.id:
         raise HTTPException(403, "You do not have permission for this action")
+    before = {"status": t.status}
     t.status = b.status
     t.completed_at = now_if_done(b.status)
+    sv.audit(db, u, "task.status", "task", t.id, before, {"status": t.status})
     commit(db)
     return row(t)
 
@@ -257,9 +277,22 @@ def add_task_comment(tid: str, b: TaskCommentIn, db=Depends(get_db), u=Depends(c
 
 @api_ext.post("/tasks/{tid}/dependencies", status_code=201)
 def add_task_dependency(tid: str, b: TaskDependencyIn, db=Depends(get_db), u=Depends(require("task.create"))):
-    get_or_404(db, Task, tid)
-    get_or_404(db, Task, b.depends_on_task_id)
+    get_or_404(db, Task, tid); get_or_404(db, Task, b.depends_on_task_id)
+    if tid == b.depends_on_task_id:
+        raise HTTPException(409, "A task cannot depend on itself")
+    # Adding A -> B is invalid if B already transitively depends on A.
+    graph = {}
+    for edge in db.query(TaskDependency).all():
+        graph.setdefault(edge.task_id, set()).add(edge.depends_on_task_id)
+    pending = [b.depends_on_task_id]; seen = set()
+    while pending:
+        node = pending.pop()
+        if node == tid:
+            raise HTTPException(409, "This dependency would create a cycle")
+        if node in seen: continue
+        seen.add(node); pending.extend(graph.get(node, ()))
     db.add(TaskDependency(task_id=tid, depends_on_task_id=b.depends_on_task_id))
+    sv.audit(db, u, "task.dependency.add", "task", tid, None, {"depends_on_task_id": b.depends_on_task_id})
     commit(db)
     return {"task_id": tid, "depends_on_task_id": b.depends_on_task_id}
 

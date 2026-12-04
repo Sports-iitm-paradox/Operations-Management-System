@@ -1,17 +1,31 @@
 let token = sessionStorage.getItem("fo_token") || "";
 export const setToken = (t: string) => { token = t; t ? sessionStorage.setItem("fo_token", t) : sessionStorage.removeItem("fo_token"); };
 export const hasToken = () => !!token;
-export class ApiError extends Error { constructor(public status: number, m: string) { super(m); } }
+export class ApiError extends Error {
+  constructor(public status: number, m: string, public code = "request_failed", public requestId?: string) { super(m); this.name = "ApiError"; }
+}
+function parseApiError(status: number, payload: any, requestId?: string) {
+  const envelope = payload?.error || payload;
+  const message = envelope?.message || envelope?.detail?.message || (typeof envelope?.detail === "string" ? envelope.detail : null) || `Request failed (${status})`;
+  return new ApiError(status, message, envelope?.code || "request_failed", requestId);
+}
 export async function api<T = any>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const r = await fetch("/api/v1" + path, { method, headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const requestId = (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  let r: Response;
+  try {
+    r = await fetch("/api/v1" + path, { method, headers: { "Content-Type": "application/json", "X-Request-ID": requestId, ...(token ? { Authorization: "Bearer " + token } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+  } catch (cause) {
+    throw new ApiError(0, "Network request failed. Check your connection and whether the API deployment is reachable.", "network_error", requestId);
+  }
   const j = await r.json().catch(() => ({}));
+  const serverRequestId = r.headers.get("x-request-id") || requestId;
   if (r.status === 401 && token) { setToken(""); location.assign("/login"); }
-  if (!r.ok) throw new ApiError(r.status, j?.error?.detail?.message || j?.error?.message || "Request failed");
+  if (!r.ok) throw parseApiError(r.status, j, serverRequestId);
   return j as T;
 }
 
 const auth = (): Record<string, string> => (token ? { Authorization: "Bearer " + token } : {});
-async function fail(r: Response): Promise<never> { const j = await r.json().catch(() => ({})); throw new ApiError(r.status, j?.error?.detail?.message || j?.error?.message || "Request failed"); }
+async function fail(r: Response): Promise<never> { const j = await r.json().catch(() => ({})); throw parseApiError(r.status, j, r.headers.get("x-request-id") || undefined); }
 export async function fetchBlob(path: string): Promise<Blob> { const r = await fetch("/api/v1" + path, { headers: auth() }); if (!r.ok) return fail(r); return r.blob(); }
 export async function download(path: string, name: string) {
   const url = URL.createObjectURL(await fetchBlob(path)); const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 15000);

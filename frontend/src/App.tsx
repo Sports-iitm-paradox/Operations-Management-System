@@ -84,6 +84,26 @@ function ShellHeader() {
   const loc = useLocation();
   const nav = useNavigate();
   const isCalendar = loc.pathname.startsWith("/calendar");
+  const [online, setOnline] = useState(navigator.onLine);
+  const [installPrompt, setInstallPrompt] = useState<any>(null);
+  useEffect(() => {
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    const onInstall = (event: Event) => { event.preventDefault(); setInstallPrompt(event); };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("beforeinstallprompt", onInstall as EventListener);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("beforeinstallprompt", onInstall as EventListener);
+    };
+  }, []);
+  async function installApp() {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    setInstallPrompt(null);
+  }
 
   return (
     <header className="top">
@@ -94,6 +114,8 @@ function ShellHeader() {
         <span className="brand-text">Sports OMS</span>
       </div>
       <div className="top-actions">
+        <span className={"connection-pill " + (online ? "is-online" : "is-offline")} title={online ? "Connection available" : "Offline: live data actions may fail"}><i />{online ? "Online" : "Offline"}</span>
+        {installPrompt && <button className="install-app-btn" onClick={installApp}>Install app</button>}
         <button className="command-trigger" onClick={()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true}))}><Icon n="search" s={16}/> <span>Quick jump</span><kbd>⌘ K</kbd></button>
         {isCalendar && (
           <button

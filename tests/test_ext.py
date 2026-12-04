@@ -137,6 +137,25 @@ def test_task_priority_validation(env):
     assert c.post("/api/v1/tasks", json=bad, headers=H("co")).status_code == 422
 
 
+def test_task_dependency_rejects_self_and_transitive_cycle(env):
+    a = c.post("/api/v1/tasks", json={"title": "Prepare venue", "description": "x"}, headers=H("co")).json()["id"]
+    b = c.post("/api/v1/tasks", json={"title": "Inspect venue", "description": "x"}, headers=H("co")).json()["id"]
+    assert c.post(f"/api/v1/tasks/{a}/dependencies", json={"depends_on_task_id": a}, headers=H("co")).status_code == 409
+    assert c.post(f"/api/v1/tasks/{b}/dependencies", json={"depends_on_task_id": a}, headers=H("co")).status_code == 201
+    assert c.post(f"/api/v1/tasks/{a}/dependencies", json={"depends_on_task_id": b}, headers=H("co")).status_code == 409
+
+
+def test_task_rejects_invalid_event_and_inactive_assignee(env):
+    bad_event = c.post("/api/v1/tasks", json={"title": "Valid task", "description": "x", "event_id": "missing-event"}, headers=H("co"))
+    assert bad_event.status_code == 404
+    inactive = c.post("/api/v1/users", json={"email":"inactive@example.test","name":"Inactive","role":"VOLUNTEER","password":"LongPassword123!"}, headers=H("core"))
+    assert inactive.status_code == 201
+    uid = inactive.json()["id"]
+    assert c.post(f"/api/v1/users/{uid}/deactivate", headers=H("core")).status_code == 200
+    rejected = c.post("/api/v1/tasks", json={"title":"Assign task","description":"x","assigned_to":uid}, headers=H("co"))
+    assert rejected.status_code == 422
+
+
 # ---------------- Readiness Tracker ----------------
 
 def test_readiness_starts_at_zero_and_increments(env):
