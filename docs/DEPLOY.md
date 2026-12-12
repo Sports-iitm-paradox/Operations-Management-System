@@ -83,3 +83,11 @@ alembic current
 ```
 
 Do not run `alembic stamp head` as a repair: it marks migrations as applied without creating missing tables. Confirm the current migration is `0003_ops_modules` (or later, if added) and that the `tasks`, `event_milestones`, `verticals`, `documents`, `teams`, `participants`, and `winners` tables exist. Take a database backup first.
+
+\n## Inventory and Venue Dispatch upgrade (revisions 0006–0007)
+\nThe Inventory and Venue Dispatch pages depend on schema revisions `0006` and `0007`. A Vercel deployment can serve the frontend while these endpoints return `500` if Neon has not been upgraded. Back up the production database, then from the repository root run:
+\n```bash
+alembic upgrade head
+alembic current
+```
+\nThe current revision should be `0007` (or a later revision). Do not use `alembic stamp head` to bypass missing schema creation. If the migration command fails, stop and inspect the error rather than dropping/resetting production tables.
