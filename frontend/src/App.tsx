@@ -164,6 +164,7 @@ function GroundQuickActions(){
       <button role="menuitem" onClick={()=>go("/duties")}><span className="ground-action-icon">◷</span><span><b>Who is assigned?</b><small>See duties and check-ins</small></span></button>
       <button role="menuitem" onClick={()=>go("/command-center")}><span className="ground-action-icon">▦</span><span><b>Live overview</b><small>See what is happening right now</small></span></button>
       <button role="menuitem" onClick={()=>go("/calendar")}><span className="ground-action-icon">▣</span><span><b>Today's schedule</b><small>Check what is happening and when</small></span></button>
+      <button role="menuitem" onClick={()=>go("/inventory")}><span className="ground-action-icon">▤</span><span><b>Manage inventory</b><small>View stock, items and inventory activity</small></span></button>
     </div>}
     <button className="ground-actions-trigger" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><span>{open?"×":"＋"}</span>{open?"Close quick actions":"Quick actions"}</button>
   </div>
