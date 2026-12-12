@@ -1,6 +1,6 @@
 {
-  "name": "Sports OMS | Paradox Operations",
-  "short_name": "Sports OMS",
+  "name": "Paradox Sports Operations",
+  "short_name": "Paradox OMS",
   "description": "Operations workspace for the Paradox Sports Department",
   "start_url": "/",
   "scope": "/",
@@ -10,8 +10,8 @@
     "minimal-ui"
   ],
   "orientation": "any",
-  "background_color": "#f4f6f9",
-  "theme_color": "#1677ed",
+  "background_color": "#08090c",
+  "theme_color": "#08090c",
   "categories": [
     "productivity",
     "business"
