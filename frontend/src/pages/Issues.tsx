@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, openFile, prepareFile, sendFile } from "../api";
 import { LIVE } from "../me";
@@ -150,11 +151,13 @@ function Detail({ i, onClose }: { i: any; onClose: () => void }) {
 }
 
 export default function Issues() {
+  const location = useLocation(); const navigate = useNavigate();
   const qc = useQueryClient();
   const [status, setS] = useState("");
   const [q, setQ] = useState("");
   const [openId, setOpen] = useState<string | null>(null);
   const [form, setForm] = useState(false);
+  useEffect(()=>{ if(new URLSearchParams(location.search).get("capture")==="1"){setForm(true);navigate("/issues",{replace:true});}},[location.search,navigate]);
 
   const list = useQuery({
     queryKey: ["issues", status, q],
@@ -249,7 +252,7 @@ export default function Issues() {
 
       {form && (
         <Sheet title="Report an issue" onClose={() => setForm(false)}>
-          <Field l="Event">
+          <Field l="Event (required)">
             <select
               value={f.event_id}
               onChange={(e) => setF({ ...f, event_id: e.target.value })}
@@ -278,7 +281,7 @@ export default function Issues() {
             </div>
           </Field>
 
-          <Field l="Title">
+          <Field l="Short incident summary (required)">
             <input
               value={f.title}
               onChange={(e) => setF({ ...f, title: e.target.value })}
@@ -286,7 +289,7 @@ export default function Issues() {
             />
           </Field>
 
-          <Field l="What happened">
+          <Field l="What happened? Include location and immediate impact (required)">
             <textarea
               rows={4}
               value={f.description}

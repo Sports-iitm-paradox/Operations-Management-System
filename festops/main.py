@@ -16,6 +16,8 @@ from .models import Attachment, Audit, Duty, ImportJob, ensure_schema, Escalatio
 from .security import GLOBAL, MANAGE, PROD, RANK, check_event, check_pw, current_user, get_db, hash_pw, make_token, require, visible_events
 from .models_ext import Document, DocumentVersion, EventMilestone, EventReadinessCheck, Participant, Task, TaskComment, TaskDependency, Team, Vertical, Winner, VerticalMember, EventAssignment  # register extension tables
 from .routes_ext import api_ext
+from .routes_inventory import router as inventory_router
+from .routes_dispatch import router as dispatch_router
 
 @asynccontextmanager
 async def lifespan(_):
@@ -565,3 +567,5 @@ def import_errors(job_id: str, db=Depends(get_db), u=Depends(require("import")))
 
 app.include_router(api)
 app.include_router(api_ext)
+app.include_router(inventory_router)
+app.include_router(dispatch_router)

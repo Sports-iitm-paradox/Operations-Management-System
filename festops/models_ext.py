@@ -206,3 +206,47 @@ class EventAssignment(Base):
     assigned_by: Mapped[str | None] = FK("users.id", nullable=True)
     created_at = D(default=now)
     __table_args__ = (UniqueConstraint("event_id", "user_id", "assignment_role", name="uq_event_assignment_role_user"),)
+
+# --- Inventory custody ledger ------------------------------------------------
+class InventoryItem(Base):
+    __tablename__ = "inventory_items"
+    id: Mapped[str] = PK()
+    code: Mapped[str] = S(60, unique=True)
+    name: Mapped[str] = S(200)
+    category: Mapped[str] = S(80)
+    unit: Mapped[str] = S(30, default="piece")
+    tracking_mode: Mapped[str] = S(20, default="QUANTITY") # QUANTITY or SERIALIZED
+    total_quantity: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    notes: Mapped[str | None] = S(nullable=True)
+    created_by: Mapped[str | None] = FK("users.id", nullable=True)
+    created_at = D(default=now)
+    __table_args__ = (CheckConstraint("total_quantity >= 0", name="ck_inventory_total_nonnegative"),
+                      CheckConstraint("tracking_mode in ('QUANTITY','SERIALIZED')", name="ck_inventory_tracking"))
+
+class InventoryTransaction(Base):
+    __tablename__ = "inventory_transactions"
+    id: Mapped[str] = PK()
+    item_id: Mapped[str] = FK("inventory_items.id", index=True)
+    event_id: Mapped[str | None] = FK("events.id", nullable=True, index=True)
+    action: Mapped[str] = S(20) # ISSUE, RETURN, CONSUME, DAMAGE, ADJUST, TRANSFER
+    quantity: Mapped[int] = mapped_column(Integer)
+    event_poc_id: Mapped[str | None] = FK("users.id", nullable=True)
+    handed_by_id: Mapped[str | None] = FK("users.id", nullable=True)
+    received_by_id: Mapped[str | None] = FK("users.id", nullable=True)
+    condition: Mapped[str | None] = S(30, nullable=True)
+    note: Mapped[str | None] = S(nullable=True)
+    happened_at = D(default=now)
+    recorded_by_id: Mapped[str | None] = FK("users.id", nullable=True)
+    __table_args__ = (CheckConstraint("quantity > 0", name="ck_inventory_tx_quantity_positive"),
+                      CheckConstraint("action in ('ISSUE','RETURN','CONSUME','DAMAGE','ADJUST')", name="ck_inventory_tx_action"))
+
+class EventPermissionGrant(Base):
+    __tablename__ = "event_permission_grants"
+    id: Mapped[str] = PK()
+    user_id: Mapped[str] = FK("users.id", index=True)
+    event_id: Mapped[str] = FK("events.id", index=True)
+    permission: Mapped[str] = S(60)
+    granted_by_id: Mapped[str] = FK("users.id")
+    created_at = D(default=now)
+    __table_args__ = (UniqueConstraint("user_id", "event_id", "permission", name="uq_event_permission_grant"),)

@@ -14,12 +14,14 @@ const Calendar = lazy(() => import("./pages/Calendar"));
 const Duties = lazy(() => import("./pages/Duties"));
 const Staffing = lazy(() => import("./pages/Staffing"));
 const Issues = lazy(() => import("./pages/Issues"));
+const Dispatch = lazy(() => import("./pages/Dispatch"));
 const More = lazy(() => import("./pages/More"));
 const Team = lazy(() => import("./pages/Team"));
 const Events = lazy(() => import("./pages/Events"));
 const Exports = lazy(() => import("./pages/Exports"));
 const Audit = lazy(() => import("./pages/Audit"));
 const Import = lazy(() => import("./pages/Import"));
+const Inventory = lazy(() => import("./pages/Inventory"));
 
 function Login() {
   const [email, setE] = useState("");
@@ -42,14 +44,17 @@ function Login() {
       </div>
       <h1>Sports OMS</h1>
       <p className="mu">Operations management for your fest</p>
-      <div className="card-form">
+      <form className="card-form" onSubmit={(e) => { e.preventDefault(); if (!m.isPending && email.trim() && pw) m.mutate(); }}>
         <Field l="Email">
           <input
+            type="email"
             value={email}
             onChange={(e) => setE(e.target.value)}
             autoComplete="username"
             inputMode="email"
             autoCapitalize="none"
+            spellCheck={false}
+            required
             placeholder="name@fest.invalid"
           />
         </Field>
@@ -59,19 +64,19 @@ function Login() {
             value={pw}
             onChange={(e) => setP(e.target.value)}
             autoComplete="current-password"
-            placeholder="••••••••••••"
-            onKeyDown={(e) => e.key === "Enter" && m.mutate()}
+            required
+            placeholder="Enter your password"
           />
         </Field>
         <Err e={m.error} />
         <button
+          type="submit"
           className="btn block"
-          disabled={m.isPending || !email || !pw}
-          onClick={() => m.mutate()}
+          disabled={m.isPending || !email.trim() || !pw}
         >
-          {m.isPending ? "Signing in" : "Sign in"}
+          {m.isPending ? "Signing in…" : "Sign in"}
         </button>
-      </div>
+      </form>
       <p className="mu small center" style={{ marginTop: 20 }}>
         Need an account? Ask your Core team member.
       </p>
@@ -139,11 +144,31 @@ function ShellHeader() {
 }
 
 const navGroups = [
-  { label: "WORKSPACE", items: [{to:"/command-center",label:"Command centre",icon:"shield"},{to:"/",label:"Overview",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"}] },
-  { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Duty roster",icon:"users"},{to:"/staffing",label:"Staffing control",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/verticals",label:"Verticals",icon:"users"}] },
-  { label: "ADMINISTRATION", items: [{to:"/team",label:"People & access",icon:"user"},{to:"/exports",label:"Reports & exports",icon:"file"},{to:"/audit",label:"Activity log",icon:"shield"},{to:"/import",label:"Import data",icon:"plus"}] }
+  { label: "WORKSPACE", items: [{to:"/command-center",label:"Live overview",icon:"shield"},{to:"/",label:"Overview",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"}] },
+  { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Who is assigned?",icon:"users"},{to:"/staffing",label:"Staff on duty",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/dispatch",label:"Venue dispatch",icon:"shield"},{to:"/verticals",label:"Verticals",icon:"users"}] },
+  { label: "ADMINISTRATION", items: [{to:"/team",label:"People & access",icon:"user"},{to:"/exports",label:"Reports & exports",icon:"file"},{to:"/audit",label:"Activity log",icon:"shield"},{to:"/import",label:"Import data",icon:"plus"},{to:"/inventory",label:"Inventory",icon:"box"}] }
 ];
 function DesktopSidebar(){return <aside className="desktop-sidebar"><div className="sidebar-brand"><span className="sidebar-mark"><BrandLogo size={28}/></span><div><b>Sports OMS</b><small>PARADOX · OPERATIONS</small></div></div>{navGroups.map(g=><div className="sidebar-group" key={g.label}><span className="sidebar-label">{g.label}</span>{g.items.map(it=><NavLink to={it.to} end={it.to==="/"} key={it.to}><Icon n={it.icon} s={18}/><span>{it.label}</span></NavLink>)}</div>)}<div className="sidebar-foot"><span className="live-dot"/> Operational workspace <small>Sports Department</small></div></aside>}
+function GroundQuickActions(){
+  const [open,setOpen]=useState(false); const nav=useNavigate(); const loc=useLocation();
+  const [groundMode,setGroundMode]=useState(()=>{try{return localStorage.getItem("oms-ground-mode")==="on"}catch{return false}});
+  useEffect(()=>{document.documentElement.classList.toggle("ground-mode",groundMode);try{localStorage.setItem("oms-ground-mode",groundMode?"on":"off")}catch{};return()=>document.documentElement.classList.remove("ground-mode")},[groundMode]);
+  useEffect(()=>{setOpen(false)},[loc.pathname,loc.search]);
+  const go=(to:string)=>{setOpen(false);nav(to)};
+  return <div className="ground-actions">
+    {open&&<div className="ground-action-menu" role="menu" aria-label="Ground operations shortcuts">
+      <div className="ground-action-heading"><b>Quick actions</b><small>Common tasks, right here</small></div>
+      <button role="menuitem" className="ground-mode-toggle" onClick={()=>setGroundMode(v=>!v)}><span className="ground-action-icon">☀</span><span><b>{groundMode?"Turn off Ground Mode":"Turn on Ground Mode"}</b><small>{groundMode?"Back to the regular layout":"Bigger buttons and clearer screen"}</small></span></button>
+      <button role="menuitem" className="ground-action-urgent" onClick={()=>go("/issues?capture=1")}><span className="ground-action-icon">!</span><span><b>Report a problem</b><small>Tell us what needs attention</small></span></button>
+      <button role="menuitem" onClick={()=>go("/staffing")}><span className="ground-action-icon">✓</span><span><b>Staff on duty</b><small>See who is present and where help is needed</small></span></button>
+      <button role="menuitem" onClick={()=>go("/duties")}><span className="ground-action-icon">◷</span><span><b>Who is assigned?</b><small>See duties and check-ins</small></span></button>
+      <button role="menuitem" onClick={()=>go("/command-center")}><span className="ground-action-icon">▦</span><span><b>Live overview</b><small>See what is happening right now</small></span></button>
+      <button role="menuitem" onClick={()=>go("/calendar")}><span className="ground-action-icon">▣</span><span><b>Today's schedule</b><small>Check what is happening and when</small></span></button>
+    </div>}
+    <button className="ground-actions-trigger" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><span>{open?"×":"＋"}</span>{open?"Close quick actions":"Quick actions"}</button>
+  </div>
+}
+
 function QuickLaunch({close}:{close:()=>void}){const [q,setQ]=useState("");const items=navGroups.flatMap(g=>g.items).filter(x=>(x.label+" "+x.to).toLowerCase().includes(q.toLowerCase()));const nav=useNavigate();return <div className="command-overlay" onMouseDown={e=>e.target===e.currentTarget&&close()}><div className="command-box"><div className="command-input"><Icon n="search" s={20}/><input autoFocus placeholder="Jump to a workspace…" value={q} onChange={e=>setQ(e.target.value)}/><kbd>ESC</kbd></div>{items.map(x=><button key={x.to} onClick={()=>{nav(x.to);close()}}><Icon n={x.icon} s={18}/>{x.label}<span>{x.to}</span></button>)}<div className="command-foot">Navigate instantly · Esc to close</div></div></div>}
 
 export default function App() {
@@ -176,6 +201,7 @@ export default function App() {
                     <Route path="duties" element={<Duties />} />
                     <Route path="staffing" element={<Staffing />} />
                     <Route path="issues" element={<Issues />} />
+                    <Route path="dispatch" element={<Dispatch />} />
                     <Route path="more" element={<More />} />
                     <Route path="team" element={<Team />} />
                     <Route path="events" element={<Events />} />
@@ -184,7 +210,7 @@ export default function App() {
                     <Route path="verticals" element={<Verticals />} />
                     <Route path="exports" element={<Exports />} />
                     <Route path="audit" element={<Audit />} />
-                    <Route path="import" element={<Import />} />
+                    <Route path="import" element={<Import />} />\n                    <Route path="inventory" element={<Inventory />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>
                 </Suspense>
@@ -216,6 +242,7 @@ export default function App() {
               </nav>
               </div>
               {palette && <QuickLaunch close={()=>setPalette(false)}/>}
+              <GroundQuickActions />
             </div>
           )
         }

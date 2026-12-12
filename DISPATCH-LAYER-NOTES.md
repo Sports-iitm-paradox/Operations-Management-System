@@ -1,0 +1,4 @@
+# Venue dispatch layer
+Adds a separate event-scoped dispatch queue, request timeline, due-time indicator, acknowledgement, assignment, responder acceptance, start, block, resolve and verify actions. New PostgreSQL installations/deployments must apply Alembic revision 0007; SQLite local/test schema creates mapped tables on startup. Queue refresh follows the existing frontend LIVE polling convention.
+
+Current implementation caveats: assignment/verification authority is based on existing Core/Deputy Core global roles plus event assignments/grants. SLA due times are stored and displayed; no background notification/escalation worker is included. This first layer does not yet push WebSocket events or send external alerts. Review status-action policy and user/event access model before production rollout.
