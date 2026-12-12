@@ -10,10 +10,23 @@ export default function Duties() {
   const me=useMe(); const canManage=ASSIGNERS.includes(me?.role);
   const [editing,setEditing]=useState<any>(null); const [reason,setReason]=useState("Roster correction");
   const [ef,setEf]=useState<any>({user_id:"",kind:"POC",starts_at:"",ends_at:"",reason:"Roster correction"});
+  const [newDuty,setNewDuty]=useState<any>({event_id:"",session_id:"",user_id:"",kind:"POC",stage:"",starts_at:"",ends_at:""});
+  const events=useQuery({queryKey:["events"],queryFn:()=>api<any[]>("/events?limit=200"),enabled:canManage});
+  const selectedEvent=newDuty.event_id||events.data?.[0]?.id||"";
+  const sessions=useQuery({queryKey:["sessions",selectedEvent],queryFn:()=>api<any[]>(`/events/${selectedEvent}/sessions`),enabled:canManage&&!!selectedEvent});
   const roster=useQuery({queryKey:["duty-roster"],queryFn:()=>api<any[]>("/duties?limit=200"),enabled:canManage});
   const members=useQuery({queryKey:["users"],queryFn:()=>api<any[]>("/users?limit=200"),enabled:canManage});
   const editDuty=useMutation({mutationFn:()=>api(`/duties/${editing.id}`,"PATCH",{...ef,starts_at:new Date(ef.starts_at).toISOString(),ends_at:new Date(ef.ends_at).toISOString()}),onSuccess:()=>{setEditing(null);qc.invalidateQueries()}});
   const deleteDuty=useMutation({mutationFn:(d:any)=>api(`/duties/${d.id}`,"DELETE",{reason}),onSuccess:()=>qc.invalidateQueries()});
+  const createDuty=useMutation({mutationFn:async()=>{
+    let sessionId=newDuty.session_id;
+    if(!sessionId){
+      if(!newDuty.stage.trim()||!newDuty.starts_at||!newDuty.ends_at) throw new Error("Choose an existing session or enter new session details.");
+      const session=await api<any>(`/events/${selectedEvent}/sessions`,"POST",{stage:newDuty.stage.trim(),starts_at:new Date(newDuty.starts_at).toISOString(),ends_at:new Date(newDuty.ends_at).toISOString()});
+      sessionId=session.id;
+    }
+    return api("/duties","POST",{session_id:sessionId,user_id:newDuty.user_id,kind:newDuty.kind});
+  },onSuccess:()=>{setNewDuty({...newDuty,session_id:"",user_id:"",stage:"",starts_at:"",ends_at:""});qc.invalidateQueries()}});
   const openEdit=(d:any)=>{setEditing(d);setEf({user_id:d.user_id,kind:d.kind,starts_at:(d.starts_at||"").slice(0,16),ends_at:(d.ends_at||"").slice(0,16),reason:"Roster correction"})};
   const q = useQuery({
     queryKey: ["duties"],
@@ -150,6 +163,16 @@ export default function Duties() {
         </button>
       </div>
 
+      {canManage && <section className="card" style={{padding:18,marginBottom:18}}>
+        <h2 style={{marginTop:0}}>Create duty assignment</h2>
+        <p className="mu small">Assign a member to an existing session, or create a session as part of the assignment. No roster import is required.</p>
+        <Field l="Event"><select value={selectedEvent} onChange={e=>setNewDuty({...newDuty,event_id:e.target.value,session_id:""})}><option value="">Select event</option>{events.data?.map(e=><option key={e.id} value={e.id}>{e.name} · {e.code}</option>)}</select></Field>
+        <Field l="Session"><select value={newDuty.session_id} onChange={e=>setNewDuty({...newDuty,session_id:e.target.value})}><option value="">Create a new session below</option>{sessions.data?.map(x=><option key={x.id} value={x.id}>{x.stage} · {fmtDT(x.starts_at)}</option>)}</select></Field>
+        {!newDuty.session_id&&<><Field l="New session / duty title"><input value={newDuty.stage} onChange={e=>setNewDuty({...newDuty,stage:e.target.value})} placeholder="e.g. Venue setup / Finals"/></Field><Field l="Starts"><input type="datetime-local" value={newDuty.starts_at} onChange={e=>setNewDuty({...newDuty,starts_at:e.target.value})}/></Field><Field l="Ends"><input type="datetime-local" value={newDuty.ends_at} onChange={e=>setNewDuty({...newDuty,ends_at:e.target.value})}/></Field></>}
+        <Field l="Assigned member"><select value={newDuty.user_id} onChange={e=>setNewDuty({...newDuty,user_id:e.target.value})}><option value="">Select active member</option>{members.data?.filter(x=>x.active).map(x=><option key={x.id} value={x.id}>{x.name} · {x.role}</option>)}</select></Field>
+        <Field l="Duty type"><select value={newDuty.kind} onChange={e=>setNewDuty({...newDuty,kind:e.target.value})}><option>POC</option><option>BACKUP</option><option>COORDINATOR</option></select></Field>
+        <Err e={createDuty.error}/><button className="btn" disabled={createDuty.isPending||!selectedEvent||!newDuty.user_id||(!newDuty.session_id&&(!newDuty.stage.trim()||!newDuty.starts_at||!newDuty.ends_at))} onClick={()=>createDuty.mutate()}>{createDuty.isPending?"Creating…":"Create duty assignment"}</button>
+      </section>}
       {canManage && <section className="card" style={{padding:18,marginBottom:18}}>
         <div className="bar"><div><h2 style={{margin:0}}>Roster management</h2><p className="mu small">Edit assignment details or remove untouched assignments. Started records are retained for audit.</p></div><Chip v={`${roster.data?.length||0} assignments`}/></div>
         {roster.isError&&<Err e={roster.error}/>}{roster.data?.map(d=><div className="staff" key={d.id} style={{padding:"10px 0",borderBottom:"1px solid var(--ln)"}}><div style={{flex:1,minWidth:0}}><b>{d.kind}</b><div className="mu small">{d.user_id.slice(0,8)} · {fmtDT(d.starts_at)} · {d.status}</div></div><button className="btn-quiet" disabled={!["ASSIGNED","ACKNOWLEDGED","CHECKED_IN"].includes(d.status)} onClick={()=>openEdit(d)}>Edit</button>{d.status==="ASSIGNED"&&!d.ack_at&&!d.checked_in_at&&<button className="btn-quiet danger" onClick={()=>{const r=prompt("Reason for deleting this assignment:",reason);if(r&&r.trim().length>=3){setReason(r);deleteDuty.mutate({...d,reason:r})}}}>Delete</button>}</div>)}
