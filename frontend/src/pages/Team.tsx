@@ -52,7 +52,7 @@ function Member({ u, w, users, onClose }: { u: any; w?: any; users: any[]; onClo
   const sc = useQuery({
     queryKey: ["scopes", u.id],
     queryFn: () => api<any>(`/users/${u.id}/scopes`),
-    enabled: ASSIGNERS.includes(me.role) && ["COORDINATOR", "SUPER_COORDINATOR"].includes(u.role),
+    enabled: ASSIGNERS.includes(me.role) && ["COORDINATOR", "SUPER_COORDINATOR", "VOLUNTEER"].includes(u.role),
   });
   const setSc = useMutation({
     mutationFn: (ids: string[]) => api(`/users/${u.id}/scopes`, "PUT", ids),
@@ -127,7 +127,8 @@ function Member({ u, w, users, onClose }: { u: any; w?: any; users: any[]; onClo
 
       {sc.data && (
         <div className="panel">
-          <b>Events this person can manage</b>
+          <b>Assigned event access</b>
+          <p className="mu" style={{fontSize:12}}>Select the events this person is assigned to. Their workspace will be limited to these events and their own duties.</p>
           {evs.data?.length === 0 && <p className="mu">Create events first.</p>}
           {evs.data?.map((e) => {
             const on = sc.data.event_ids.includes(e.id);

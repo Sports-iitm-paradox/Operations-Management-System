@@ -49,8 +49,13 @@ def require(action: str):
 def visible_events(db, u: User):
     """None means every event. Otherwise the set of event ids the user may touch."""
     if u.role in GLOBAL: return None
-    if u.role in ("COORDINATOR", "SUPER_COORDINATOR"):
-        return {r[0] for r in db.query(EventScope.event_id).filter_by(user_id=u.id)}
+    if u.role in ("COORDINATOR", "SUPER_COORDINATOR", "VOLUNTEER"):
+        scoped = {r[0] for r in db.query(EventScope.event_id).filter_by(user_id=u.id)}
+        if u.role in ("COORDINATOR", "SUPER_COORDINATOR"):
+            return scoped
+        assigned = {r[0] for r in db.query(EventSession.event_id).join(Duty, Duty.session_id == EventSession.id).filter(Duty.user_id == u.id)}
+        issue_events = {r[0] for r in db.query(Issue.event_id).filter((Issue.reporter_id == u.id) | (Issue.owner_id == u.id))}
+        return scoped | assigned | issue_events
     ids = {r[0] for r in db.query(EventSession.event_id).join(Duty, Duty.session_id == EventSession.id).filter(Duty.user_id == u.id)}
     return ids | {r[0] for r in db.query(Issue.event_id).filter((Issue.reporter_id == u.id) | (Issue.owner_id == u.id))}
 
