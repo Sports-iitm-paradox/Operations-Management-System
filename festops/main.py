@@ -503,9 +503,15 @@ def download(aid: str, db=Depends(get_db), u=Depends(current_user)):
 
 # ---------- exports ----------
 @api.get("/exports/{kind}")
-def export(kind: Literal["issues", "duties", "attendance"], format: Literal["csv", "xlsx"] = "csv", event_id: str | None = None, db=Depends(get_db), u=Depends(require("export"))):
+def export(kind: Literal["issues", "duties", "attendance", "tasks"], format: Literal["csv", "xlsx"] = "csv", event_id: str | None = None, db=Depends(get_db), u=Depends(require("export"))):
     v = visible_events(db, u); names = {x.id: x.name for x in db.query(User.id, User.name)}
-    if kind == "issues":
+    if kind == "tasks":
+        q = db.query(Task, Event, Vertical).outerjoin(Event, Event.id == Task.event_id).outerjoin(Vertical, Vertical.id == Task.vertical_id).order_by(Task.created_at)
+        if v is not None: q = q.filter((Task.event_id.in_(v)) | (Task.event_id.is_(None)))
+        if event_id: q = q.filter(Task.event_id == event_id)
+        head = ["Task ID", "Event", "Vertical", "Title", "Description", "Assignee", "Created by", "Priority", "Status", "Deadline", "Created", "Completed"]
+        rows = [[t.id, e.name if e else "", vert.name if vert else "", t.title, t.description, names.get(t.assigned_to, ""), names.get(t.assigned_by, ""), t.priority, t.status, ex.loc(t.deadline), ex.loc(t.created_at), ex.loc(t.completed_at)] for t, e, vert in q]
+    elif kind == "issues":
         q = db.query(Issue, Event).join(Event, Event.id == Issue.event_id).order_by(Issue.created_at)
         if v is not None: q = q.filter(Issue.event_id.in_(v))
         if event_id: q = q.filter(Issue.event_id == event_id)

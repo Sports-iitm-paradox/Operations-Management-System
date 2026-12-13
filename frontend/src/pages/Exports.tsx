@@ -19,6 +19,11 @@ const SETS: [string, string, string][] = [
     "Attendance",
     "Scheduled versus actual check-in and check-out, minutes late and planned hours.",
   ],
+  [
+    "tasks",
+    "Tasks",
+    "Task register with event, vertical, assignee, creator, priority, status, deadlines and completion timestamps.",
+  ],
 ];
 
 export default function Exports() {

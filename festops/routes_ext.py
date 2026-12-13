@@ -274,7 +274,6 @@ def validate_task_refs(db, event_id, vertical_id, assigned_to):
             raise HTTPException(422, "The selected assignee is inactive")
 
 
-@api_ext.post("/tasks", status_code=201)
 def task_assignment_allowed(db, creator, target_id):
     # Self-assignment is always allowed.
     if not target_id or target_id == creator.id:
@@ -302,6 +301,7 @@ def enforce_task_assignment(db, creator, target_id):
         raise HTTPException(403, "You may create tasks only for yourself or team members within your reporting hierarchy")
 
 
+@api_ext.post("/tasks", status_code=201)
 def create_task(b: TaskIn, db=Depends(get_db), u=Depends(require("task.create"))):
     enforce_task_assignment(db, u, b.assigned_to)
     validate_task_refs(db, b.event_id, b.vertical_id, b.assigned_to)
