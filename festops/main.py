@@ -250,12 +250,46 @@ def transition(iid: str, b: TransIn, db=Depends(get_db), u=Depends(current_user)
 @api.post("/issues/{iid}/assign")
 def assign_issue(iid: str, b: AssignIn, db=Depends(get_db), u=Depends(current_user)):
     i = issue_for(db, u, iid)
-    if u.role not in MANAGE: raise HTTPException(403, "Only coordinators and above can assign issues")
-    o = get_or_404(db, User, b.owner_id); before = i.owner_id
+    # Issue reporter may manage assignment for the issue they raised.
+    if u.role not in MANAGE and u.id != i.reporter_id:
+        raise HTTPException(403, "Only issue managers or the reporter can reassign this issue")
+    o = get_or_404(db, User, b.owner_id)
+    if not o.active: raise HTTPException(400, "Cannot assign an issue to an inactive user")
+    check_event(db, u, i.event_id)
+    before = i.owner_id
     if i.status == "REPORTED": sv.move(db, i, u, "TRIAGED")
     if i.status in ("TRIAGED", "REOPENED"): sv.move(db, i, u, "ASSIGNED")
     i.owner_id = o.id; sv.audit(db, u, "issue.assign", "issue", i.id, {"owner": before}, {"owner": o.id})
     db.add(Notification(user_id=o.id, title=f"Issue {i.ref} assigned to you", body=i.title)); commit(db); return sv.issue_view(i, u)
+
+@api.post("/issues/{iid}/escalate")
+def escalate_issue(iid: str, b: NoteIn = NoteIn(), db=Depends(get_db), u=Depends(current_user)):
+    i = issue_for(db, u, iid)
+    if u.id != i.reporter_id and u.role not in {"CORE", "DEPUTY_CORE", "SUPER_COORDINATOR"}:
+        raise HTTPException(403, "Only the issue reporter or senior department roles may escalate")
+    if not (b.note or "").strip():
+        raise HTTPException(422, "Please provide a reason for escalation")
+    # Walk the reporter's reporting chain, then include department leadership.
+    reporter = db.get(User, i.reporter_id) if i.reporter_id else None
+    recipients = []
+    seen = set()
+    cursor = reporter
+    for _ in range(8):
+        if not cursor or not getattr(cursor, "reports_to_id", None): break
+        cursor = db.get(User, cursor.reports_to_id)
+        if cursor and cursor.active and cursor.id not in seen:
+            seen.add(cursor.id); recipients.append(cursor)
+    for role in ("SUPER_COORDINATOR", "DEPUTY_CORE", "CORE"):
+        for person in db.query(User).filter(User.active, User.role == role).all():
+            if person.id not in seen:
+                seen.add(person.id); recipients.append(person)
+    if not recipients: raise HTTPException(409, "No active hierarchy recipients were found")
+    db.add(Escalation(issue_id=i.id, kind="HIERARCHY", level="REPORTING_CHAIN"))
+    for person in recipients:
+        db.add(Notification(user_id=person.id, title=f"Issue {i.ref} escalated", body=f"{i.title} — {b.note.strip()}"))
+    sv.audit(db, u, "issue.escalate", "issue", i.id, None, {"recipient_ids":[p.id for p in recipients]}, b.note.strip())
+    commit(db)
+    return {"ok": True, "notified": len(recipients), "issue": sv.issue_view(i, u)}
 def shortcut(path, to):
     def f(iid: str, b: NoteIn = NoteIn(), db=Depends(get_db), u=Depends(current_user)):
         i = issue_for(db, u, iid); sv.move(db, i, u, to, b.note); commit(db); return sv.issue_view(i, u)

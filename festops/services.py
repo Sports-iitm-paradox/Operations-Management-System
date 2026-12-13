@@ -38,7 +38,11 @@ def duty_view(d):
 
 def permitted(actor, issue, to):
     mgr = actor.role in MANAGE
-    if to in ("IN_PROGRESS", "RESOLUTION_SUBMITTED"): return mgr or actor.id == issue.owner_id
+    reporter = actor.id == issue.reporter_id
+    owner = actor.id == issue.owner_id
+    # Reporter may add information/reopen; assigned owner handles work and submits resolution.
+    if to in ("IN_PROGRESS", "RESOLUTION_SUBMITTED"): return mgr or owner
+    if to == "REOPENED": return mgr or reporter
     if to == "VERIFIED" and actor.id == issue.resolved_by and actor.role != "CORE": return False  # separation of duties
     return mgr
 
