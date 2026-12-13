@@ -2,6 +2,7 @@ import datetime as dt, os, statistics, uuid
 from zoneinfo import ZoneInfo
 from sqlalchemy import exists, func
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy.exc import IntegrityError
 from .models import Audit, Duty, Escalation, EventSession, Issue, IssueHistory, Notification, User, now, utc
 from .security import MANAGE, visible_events
@@ -15,7 +16,7 @@ FLOW = {"REPORTED": {"TRIAGED", "NEEDS_INFORMATION", "CANCELLED"}, "TRIAGED": {"
 OPEN_STATES = {"REPORTED", "TRIAGED", "NEEDS_INFORMATION", "ASSIGNED", "IN_PROGRESS", "RESOLUTION_SUBMITTED", "REOPENED"}
 
 def audit(db, actor, action, entity, eid=None, before=None, after=None, reason=None):
-    db.add(Audit(actor_id=getattr(actor, "id", actor), action=action, entity=entity, entity_id=eid, before=before, after=after, reason=reason))
+    db.add(Audit(actor_id=getattr(actor, "id", actor), action=action, entity=entity, entity_id=eid, before=jsonable_encoder(before) if before is not None else None, after=jsonable_encoder(after) if after is not None else None, reason=reason))
 
 def row(o, skip=("pw_hash", "data")):
     out = {}

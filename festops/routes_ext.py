@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
-from .models import Audit, Event, User
+from .models import Audit, Event, User, Notification
 from .models_ext import (
     EventReadinessCheck, Document, DocumentVersion, Participant, Task, TaskComment, TaskDependency,
     Team, Vertical, Winner, VerticalMember, EventAssignment,
@@ -279,6 +279,8 @@ def create_task(b: TaskIn, db=Depends(get_db), u=Depends(require("task.create"))
     validate_task_refs(db, b.event_id, b.vertical_id, b.assigned_to)
     t = Task(**b.model_dump(), assigned_by=u.id, status="OPEN")
     db.add(t); db.flush()
+    if t.assigned_to and t.assigned_to != u.id:
+        db.add(Notification(user_id=t.assigned_to, title="Task assigned to you", body=t.title))
     sv.audit(db, u, "task.create", "task", t.id, None, {"title": t.title, "event_id": t.event_id, "vertical_id": t.vertical_id, "assigned_to": t.assigned_to, "priority": t.priority})
     commit(db)
     return row(t)
@@ -310,9 +312,12 @@ def update_task(tid: str, b: TaskPatch, db=Depends(get_db), u=Depends(require("t
     patch = b.model_dump(exclude_unset=True)
     validate_task_refs(db, patch.get("event_id", t.event_id), patch.get("vertical_id", t.vertical_id), patch.get("assigned_to", t.assigned_to))
     before = {k: getattr(t, k) for k in patch}
+    old_assignee = t.assigned_to
     for k, val in patch.items():
         setattr(t, k, val)
-    sv.audit(db, u, "task.update", "task", t.id, before, patch)
+    if t.assigned_to and t.assigned_to != old_assignee and t.assigned_to != u.id:
+        db.add(Notification(user_id=t.assigned_to, title="Task assigned to you", body=t.title))
+    sv.audit(db, u, "task.update", "task", t.id, before, patch, reason="Task edit / reassignment")
     commit(db)
     return row(t)
 
@@ -336,6 +341,15 @@ def set_task_status(tid: str, b: TaskStatusIn, db=Depends(get_db), u=Depends(cur
 def now_if_done(status: str):
     from .models import now
     return now() if status == "DONE" else None
+
+
+@api_ext.get("/tasks/{tid}/history")
+def task_history(tid: str, db=Depends(get_db), u=Depends(current_user)):
+    t = get_or_404(db, Task, tid)
+    if u.role not in MANAGE and t.assigned_to != u.id and t.assigned_by != u.id:
+        raise HTTPException(403, "You do not have permission for this action")
+    q = db.query(Audit).filter(Audit.entity == "task", Audit.entity_id == tid).order_by(Audit.at.desc()).limit(100)
+    return [row(a) for a in q.all()]
 
 
 @api_ext.get("/tasks/{tid}/comments")
