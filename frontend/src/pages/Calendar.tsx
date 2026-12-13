@@ -733,7 +733,8 @@ export default function Calendar() {
 
               const k = dayKey(d);
 
-              const ss = by[k] || [];\n              const dayTaskCount = (tasksByDay[k] || []).length;
+              const ss = by[k] || [];
+              const dayTaskCount = (tasksByDay[k] || []).length;
 
               const gap = ss.some((s) => s.missing?.includes("POC"));
 
