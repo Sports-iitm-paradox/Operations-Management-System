@@ -2,7 +2,7 @@
 import datetime as dt
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import Boolean, Text
+from sqlalchemy import Boolean, Text, exists, select
 from sqlalchemy.orm import Mapped
 from .models import Base, PK, FK, S, D, now, Event, User, Audit, Notification
 from .models_ext import EventAssignment, EventPermissionGrant
@@ -25,18 +25,15 @@ def allowed(db,u,eid):
  raise HTTPException(404,'Event not found')
 
 def run_sla_sweep(db):
- # Idempotent sweep: a request is escalated once when its SLA expires.
+ # One anti-existence query replaces one extra query per overdue request.
  active=('REPORTED','ACKNOWLEDGED','ASSIGNED','ACCEPTED','IN_PROGRESS','BLOCKED')
- candidates=db.query(Dispatch).filter(Dispatch.status.in_(active),Dispatch.due_at.isnot(None),Dispatch.due_at < now()).all()
+ escalated_update=exists().where(DispatchUpdate.request_id==Dispatch.id, DispatchUpdate.action=='SLA_ESCALATED')
+ candidates=db.query(Dispatch).filter(Dispatch.status.in_(active),Dispatch.due_at.isnot(None),Dispatch.due_at < now(),~escalated_update).all()
  changed=0
  for x in candidates:
-  already=db.query(DispatchUpdate).filter_by(request_id=x.id,action='SLA_ESCALATED').first()
-  if already: continue
   x.status='ESCALATED';x.priority='CRITICAL';x.updated_at=now()
   db.add(DispatchUpdate(request_id=x.id,actor_id=x.created_by,action='SLA_ESCALATED',message='Automatically escalated: SLA deadline passed.'))
-  recipients={x.created_by}
-  if x.assigned_to: recipients.add(x.assigned_to)
-  for uid in recipients:
+  for uid in {x.created_by, x.assigned_to} - {None}:
    db.add(Notification(user_id=uid,title='Dispatch request escalated',body=f'{x.title} at {x.venue} is overdue and has been escalated to Critical.'))
   changed+=1
  if changed: db.commit()
@@ -56,7 +53,11 @@ def listing(db=Depends(get_db),u=Depends(current_user),status:str|None=None,even
  q=db.query(Dispatch).order_by(Dispatch.created_at.desc()).limit(300)
  if status:q=q.filter(Dispatch.status==status)
  if event_id:allowed(db,u,event_id);q=q.filter(Dispatch.event_id==event_id)
- xs=q.all();return [pack(x) for x in xs if u.role in GLOBAL or x.created_by==u.id or x.assigned_to==u.id or db.query(EventAssignment).filter_by(event_id=x.event_id,user_id=u.id).first() or db.query(EventPermissionGrant).filter_by(event_id=x.event_id,user_id=u.id).first()]
+ xs=q.all()
+ if u.role in GLOBAL:return [pack(x) for x in xs]
+ visible_event_ids={r[0] for r in db.query(EventAssignment.event_id).filter_by(user_id=u.id).all()}
+ visible_event_ids.update(r[0] for r in db.query(EventPermissionGrant.event_id).filter_by(user_id=u.id).all())
+ return [pack(x) for x in xs if x.created_by==u.id or x.assigned_to==u.id or x.event_id in visible_event_ids]
 @router.get('/dispatch/requests/{rid}/updates')
 def updates(rid:str,db=Depends(get_db),u=Depends(current_user)):
  x=db.get(Dispatch,rid)

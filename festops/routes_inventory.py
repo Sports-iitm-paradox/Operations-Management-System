@@ -35,11 +35,18 @@ def create_item(b:ItemIn,db=Depends(get_db),u=Depends(current_user)):
 @router.get("/inventory/items")
 def items(db=Depends(get_db),u=Depends(current_user)):
     if u.role not in GLOBAL and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first(): raise HTTPException(403,"Inventory access not granted")
-    out=[]
-    for x in db.query(InventoryItem).filter_by(active=True).order_by(InventoryItem.category,InventoryItem.name):
-        signed=db.query(func.coalesce(func.sum(InventoryTransaction.quantity * case((InventoryTransaction.action.in_(("ISSUE","CONSUME","DAMAGE")), -1), else_=1)),0)).filter_by(item_id=x.id).scalar()
-        out.append({**row(x),"available_quantity":max(0,x.total_quantity+int(signed or 0))})
-    return out
+    active_items=db.query(InventoryItem).filter_by(active=True).order_by(InventoryItem.category,InventoryItem.name).all()
+    # Aggregate all ledger balances in one grouped query instead of issuing one SUM
+    # query per catalogue item (N+1 round trips, especially costly on hosted Postgres).
+    balances=db.query(
+        InventoryTransaction.item_id,
+        func.coalesce(func.sum(InventoryTransaction.quantity * case(
+            (InventoryTransaction.action.in_(("ISSUE","CONSUME","DAMAGE")), -1),
+            else_=1)),0).label("signed")
+    ).group_by(InventoryTransaction.item_id).all()
+    signed_by_item={item_id:int(signed or 0) for item_id,signed in balances}
+    return [{**row(x),"available_quantity":max(0,x.total_quantity+signed_by_item.get(x.id,0))}
+            for x in active_items]
 @router.post("/inventory/grants",status_code=201)
 def grant(b:GrantIn,db=Depends(get_db),u=Depends(current_user)):
     require_core(u)
