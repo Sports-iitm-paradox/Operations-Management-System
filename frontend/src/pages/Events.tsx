@@ -180,6 +180,7 @@ export default function Events() {
       </div>
 
       <Err e={q.error || del.error || publish.error} />
+      <Err e={q.error || del.error || publish.error} />
       {q.data?.length === 0 && (
         <Empty t="No events yet. Create the first one." icon="cal" />
       )}
@@ -191,6 +192,7 @@ export default function Events() {
             <small className="mu">{e.code}{e.department ? " · " + e.department : ""}</small>
           </button>
           <div className="row-actions event-actions">
+            {e.status === "DRAFT" && <button className="btn-quiet" disabled={publish.isPending} onClick={()=>publish.mutate(e.id)}>{publish.isPending ? "Publishing…" : "Publish draft"}</button>}
             <button className="btn-quiet" onClick={()=>{setEditing(e);setF({code:e.code,name:e.name,department:e.department||""})}}>Edit</button>
             {e.status === "DRAFT" && <button className="btn-quiet danger" disabled={del.isPending} onClick={()=>{const why=prompt("Reason for deleting this draft event:",reason);if(why&&why.trim().length>=3){setReason(why);del.mutate(e.id)}}}>Delete draft</button>}
 
