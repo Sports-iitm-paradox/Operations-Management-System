@@ -2416,3 +2416,7 @@ html.ground-mode .ground-action-heading b{font-size:16px}
  .desktop-sidebar{display:none!important}
  .tabs{z-index:100!important}
 }
+
+/* Task dashboard improvements */
+.task-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:18px 0 16px}.task-summary>div{background:var(--surface,#fff);border:1px solid var(--ln);border-radius:13px;padding:14px 16px;display:flex;flex-direction:column;gap:4px}.task-summary b{font-size:25px;letter-spacing:-.04em}.task-summary span{font-size:11px;color:var(--muted);font-weight:650}.task-scope{margin-bottom:12px}.task-status-actions{display:flex;gap:6px;flex-wrap:wrap}.task-status-actions button{font-size:11px;padding:7px 9px}.task-in_progress{color:#145bb4!important;background:#edf5ff!important}.task-blocked{color:#a34b0a!important;background:#fff4e7!important}.task-done{color:#167447!important;background:#eaf8ef!important}.task-actions{align-items:flex-start}
+@media(max-width:699px){.task-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.task-status-actions{width:100%}}
