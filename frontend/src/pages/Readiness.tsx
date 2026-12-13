@@ -12,11 +12,11 @@ export default function Readiness(){
  const qc=useQueryClient(), me=useMe(); const [chosen,setChosen]=useState(""); const [title,setTitle]=useState(""); const [description,setDescription]=useState("");
  const ev=useQuery({queryKey:["events"],queryFn:()=>api<any[]>("/events")}); const id=chosen||ev.data?.[0]?.id||"";
  const r=useQuery({queryKey:["readiness",id],queryFn:()=>api<Readiness>(`/events/${id}/readiness`),enabled:!!id});
- const applyReadiness=(data:Readiness)=>qc.setQueryData(["readiness",id],data);
- const create=useMutation({mutationFn:()=>api<Readiness>(`/events/${id}/readiness/checks`,"POST",{title:title.trim(),description:description.trim()||null}),onSuccess:(data)=>{setTitle("");setDescription("");applyReadiness(data);}});
- const edit=useMutation({mutationFn:({check,completed}:{check:Check;completed:boolean})=>api<Readiness>(`/events/${id}/readiness/checks/${check.id}`,"PATCH",{completed}),onSuccess:applyReadiness});
- const remove=useMutation({mutationFn:(check:Check)=>api<Readiness>(`/events/${id}/readiness/checks/${check.id}`,"DELETE"),onSuccess:applyReadiness});
- const fixed=useMutation({mutationFn:(kind:string)=>api<Readiness>(`/events/${id}/milestones/${kind}/complete`,"POST"),onSuccess:applyReadiness});
+ const refresh=(data:Readiness)=>qc.setQueryData(["readiness",id],data);
+ const create=useMutation({mutationFn:()=>api(`/events/${id}/readiness/checks`,"POST",{title:title.trim(),description:description.trim()||null}),onSuccess:(data)=>{setTitle("");setDescription("");refresh(data);}});
+ const edit=useMutation({mutationFn:({check,completed}:{check:Check;completed:boolean})=>api(`/events/${id}/readiness/checks/${check.id}`,"PATCH",{completed}),onSuccess:refresh});
+ const remove=useMutation({mutationFn:(check:Check)=>api(`/events/${id}/readiness/checks/${check.id}`,"DELETE"),onSuccess:refresh});
+ const fixed=useMutation({mutationFn:(kind:string)=>api(`/events/${id}/milestones/${kind}/complete`,"POST"),onSuccess:refresh});
  const canAuthor=CAN_AUTHOR.includes(me?.role);
  return <section className="workspace readiness-page"><div className="page-head"><div><div className="eyebrow">EVENT CONTROL</div><h1>Readiness</h1><p>Track standard checkpoints and build the event-specific checklist.</p></div></div>
  <div className="readiness-select"><label>Event</label><select value={id} onChange={e=>setChosen(e.target.value)}>{ev.data?.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></div>

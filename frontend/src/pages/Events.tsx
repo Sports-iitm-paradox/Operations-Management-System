@@ -36,13 +36,13 @@ function Detail({ e, onClose }: { e: any; onClose: () => void }) {
       }),
     onSuccess: () => {
       setS({ stage: "", starts: "", ends: "" });
-      qc.invalidateQueries();
+      qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});;
     },
   });
   const tr = useMutation({
     mutationFn: () =>
       api(`/events/${e.id}/transition`, "POST", { to: NEXT[e.status] }),
-    onSuccess: () => qc.invalidateQueries(),
+    onSuccess: () => qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});,
   });
   const sv = useMutation({
     mutationFn: () =>
@@ -50,7 +50,7 @@ function Detail({ e, onClose }: { e: any; onClose: () => void }) {
         meet_url: links.meet_url || null,
         stream_url: links.stream_url || null,
       }),
-    onSuccess: () => qc.invalidateQueries(),
+    onSuccess: () => qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});,
   });
 
   return (
@@ -159,7 +159,7 @@ export default function Events() {
     onSuccess: () => {
       setAdd(false);
       setF({ code: "", name: "", department: "" });
-      qc.invalidateQueries();
+      qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});;
     },
   });
   const update = useMutation({mutationFn:()=>api(`/events/${editing.id}`,"PATCH",{code:f.code,name:f.name,department:f.department||null}),onSuccess:()=>{setEditing(null);qc.invalidateQueries({queryKey:["events"]})}});
