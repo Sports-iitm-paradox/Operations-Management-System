@@ -36,13 +36,13 @@ function Detail({ e, onClose }: { e: any; onClose: () => void }) {
       }),
     onSuccess: () => {
       setS({ stage: "", starts: "", ends: "" });
-      qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});;
+      qc.invalidateQueries();
     },
   });
   const tr = useMutation({
     mutationFn: () =>
       api(`/events/${e.id}/transition`, "POST", { to: NEXT[e.status] }),
-    onSuccess: () => {qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});},
+    onSuccess: () => qc.invalidateQueries(),
   });
   const sv = useMutation({
     mutationFn: () =>
@@ -50,7 +50,7 @@ function Detail({ e, onClose }: { e: any; onClose: () => void }) {
         meet_url: links.meet_url || null,
         stream_url: links.stream_url || null,
       }),
-    onSuccess: () => {qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});},
+    onSuccess: () => qc.invalidateQueries(),
   });
 
   return (
@@ -159,12 +159,11 @@ export default function Events() {
     onSuccess: () => {
       setAdd(false);
       setF({ code: "", name: "", department: "" });
-      qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});;
+      qc.invalidateQueries();
     },
   });
   const update = useMutation({mutationFn:()=>api(`/events/${editing.id}`,"PATCH",{code:f.code,name:f.name,department:f.department||null}),onSuccess:()=>{setEditing(null);qc.invalidateQueries({queryKey:["events"]})}});
   const del = useMutation({mutationFn:(id:string)=>api(`/events/${id}`,"DELETE",{reason}),onSuccess:()=>qc.invalidateQueries({queryKey:["events"]})});
-  const publish = useMutation({mutationFn:(id:string)=>api(`/events/${id}/transition`,"POST",{to:"PUBLISHED"}),onSuccess:()=>qc.invalidateQueries({queryKey:["events"]})});
   const open = q.data?.find((e) => e.id === openId);
 
   return (
@@ -179,8 +178,6 @@ export default function Events() {
         </button>
       </div>
 
-      <Err e={q.error || del.error || publish.error} />
-      <Err e={q.error || del.error || publish.error} />
       {q.data?.length === 0 && (
         <Empty t="No events yet. Create the first one." icon="cal" />
       )}
@@ -192,10 +189,8 @@ export default function Events() {
             <small className="mu">{e.code}{e.department ? " · " + e.department : ""}</small>
           </button>
           <div className="row-actions event-actions">
-            {e.status === "DRAFT" && <button className="btn-quiet" disabled={publish.isPending} onClick={()=>publish.mutate(e.id)}>{publish.isPending ? "Publishing…" : "Publish draft"}</button>}
             <button className="btn-quiet" onClick={()=>{setEditing(e);setF({code:e.code,name:e.name,department:e.department||""})}}>Edit</button>
-            {e.status === "DRAFT" && <button className="btn-quiet danger" disabled={del.isPending} onClick={()=>{const why=prompt("Reason for deleting this draft event:",reason);if(why&&why.trim().length>=3){setReason(why);del.mutate(e.id)}}}>Delete draft</button>}
-
+            {e.status === "DRAFT" && <button className="btn-quiet danger" onClick={()=>{const why=prompt("Reason for deleting this draft event:",reason);if(why&&why.trim().length>=3){setReason(why);del.mutate(e.id)}}}>Delete draft</button>}
           </div>
         </article>
       ))}

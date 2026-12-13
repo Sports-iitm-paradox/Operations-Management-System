@@ -19,7 +19,7 @@ function Member({ u, w, users, onClose }: { u: any; w?: any; users: any[]; onClo
   });
   const [pw, setPw] = useState("");
   const [role, setRole] = useState(u.role);
-  const ok = { onSuccess: () => {qc.invalidateQueries({queryKey:["users-all"]});qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["scopes"]});} };
+  const ok = { onSuccess: () => qc.invalidateQueries() };
   const save = useMutation({
     mutationFn: () =>
       api(`/users/${u.id}`, "PATCH", {
@@ -37,7 +37,7 @@ function Member({ u, w, users, onClose }: { u: any; w?: any; users: any[]; onClo
     mutationFn: () => api(`/users/${u.id}/reset-password`, "POST", { password: pw }),
     onSuccess: () => {
       setPw("");
-      qc.invalidateQueries({queryKey:["users-all"]});qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["scopes"]});;
+      qc.invalidateQueries();
     },
   });
   const tg = useMutation({
@@ -52,7 +52,7 @@ function Member({ u, w, users, onClose }: { u: any; w?: any; users: any[]; onClo
   const sc = useQuery({
     queryKey: ["scopes", u.id],
     queryFn: () => api<any>(`/users/${u.id}/scopes`),
-    enabled: ASSIGNERS.includes(me.role) && ["COORDINATOR", "SUPER_COORDINATOR", "VOLUNTEER"].includes(u.role),
+    enabled: ASSIGNERS.includes(me.role) && ["COORDINATOR", "SUPER_COORDINATOR"].includes(u.role),
   });
   const setSc = useMutation({
     mutationFn: (ids: string[]) => api(`/users/${u.id}/scopes`, "PUT", ids),
@@ -127,8 +127,7 @@ function Member({ u, w, users, onClose }: { u: any; w?: any; users: any[]; onClo
 
       {sc.data && (
         <div className="panel">
-          <b>Assigned event access</b>
-          <p className="mu" style={{fontSize:12}}>Select the events this person is assigned to. Their workspace will be limited to these events and their own duties.</p>
+          <b>Events this person can manage</b>
           {evs.data?.length === 0 && <p className="mu">Create events first.</p>}
           {evs.data?.map((e) => {
             const on = sc.data.event_ids.includes(e.id);
@@ -229,7 +228,7 @@ export default function Team() {
     onSuccess: () => {
       setAdd(false);
       setF(blank);
-      qc.invalidateQueries({queryKey:["users-all"]});qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["scopes"]});;
+      qc.invalidateQueries();
     },
   });
 

@@ -72,7 +72,7 @@ function StaffRow({ s, users }: { s: any; users: any[] }) {
 
       setWhy("");
 
-      qc.invalidateQueries({queryKey:["cal"]});;
+      qc.invalidateQueries();
 
     },
 
@@ -264,7 +264,7 @@ function AssignForm({ session, users }: { session: any; users: any[] }) {
 
       setWhy("");
 
-      qc.invalidateQueries({queryKey:["cal"]});;
+      qc.invalidateQueries();
 
     },
 

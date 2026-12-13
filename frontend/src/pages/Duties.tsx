@@ -16,8 +16,8 @@ export default function Duties() {
   const sessions=useQuery({queryKey:["sessions",selectedEvent],queryFn:()=>api<any[]>(`/events/${selectedEvent}/sessions`),enabled:canManage&&!!selectedEvent});
   const roster=useQuery({queryKey:["duty-roster"],queryFn:()=>api<any[]>("/duties?limit=200"),enabled:canManage});
   const members=useQuery({queryKey:["users"],queryFn:()=>api<any[]>("/users?limit=200"),enabled:canManage});
-  const editDuty=useMutation({mutationFn:()=>api(`/duties/${editing.id}`,"PATCH",{...ef,starts_at:new Date(ef.starts_at).toISOString(),ends_at:new Date(ef.ends_at).toISOString()}),onSuccess:()=>{setEditing(null);qc.invalidateQueries({queryKey:["duties"]});qc.invalidateQueries({queryKey:["duty-roster"]});}});
-  const deleteDuty=useMutation({mutationFn:(d:any)=>api(`/duties/${d.id}`,"DELETE",{reason}),onSuccess:()=>{qc.invalidateQueries({queryKey:["duties"]});qc.invalidateQueries({queryKey:["duty-roster"]});}});
+  const editDuty=useMutation({mutationFn:()=>api(`/duties/${editing.id}`,"PATCH",{...ef,starts_at:new Date(ef.starts_at).toISOString(),ends_at:new Date(ef.ends_at).toISOString()}),onSuccess:()=>{setEditing(null);qc.invalidateQueries()}});
+  const deleteDuty=useMutation({mutationFn:(d:any)=>api(`/duties/${d.id}`,"DELETE",{reason}),onSuccess:()=>qc.invalidateQueries()});
   const createDuty=useMutation({mutationFn:async()=>{
     let sessionId=newDuty.session_id;
     if(!sessionId){
@@ -26,7 +26,7 @@ export default function Duties() {
       sessionId=session.id;
     }
     return api("/duties","POST",{session_id:sessionId,user_id:newDuty.user_id,kind:newDuty.kind});
-  },onSuccess:()=>{setNewDuty({...newDuty,session_id:"",user_id:"",stage:"",starts_at:"",ends_at:""});qc.invalidateQueries({queryKey:["duties"]});qc.invalidateQueries({queryKey:["duty-roster"]});}});
+  },onSuccess:()=>{setNewDuty({...newDuty,session_id:"",user_id:"",stage:"",starts_at:"",ends_at:""});qc.invalidateQueries()}});
   const openEdit=(d:any)=>{setEditing(d);setEf({user_id:d.user_id,kind:d.kind,starts_at:(d.starts_at||"").slice(0,16),ends_at:(d.ends_at||"").slice(0,16),reason:"Roster correction"})};
   const q = useQuery({
     queryKey: ["duties"],
@@ -35,7 +35,7 @@ export default function Duties() {
   });
   const act = useMutation({
     mutationFn: (p: string) => api(p, "POST"),
-    onSuccess: () => {qc.invalidateQueries({queryKey:["duties"]});qc.invalidateQueries({queryKey:["duty-roster"]});},
+    onSuccess: () => qc.invalidateQueries(),
   });
 
   const live = (q.data || []).filter(

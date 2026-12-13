@@ -46,12 +46,12 @@ function Detail({ i, onClose }: { i: any; onClose: () => void }) {
     mutationFn: (to: string) => api(`/issues/${i.id}/transition`, "POST", { to, note }),
     onSuccess: () => {
       setNote("");
-      qc.invalidateQueries({queryKey:["issues"]});qc.invalidateQueries({queryKey:["hist",i.id]});;
+      qc.invalidateQueries();
     },
   });
   const as = useMutation({
     mutationFn: () => api(`/issues/${i.id}/assign`, "POST", { owner_id: owner }),
-    onSuccess: () => {qc.invalidateQueries({queryKey:["issues"]});qc.invalidateQueries({queryKey:["hist",i.id]});},
+    onSuccess: () => qc.invalidateQueries(),
   });
 
   return (
@@ -184,7 +184,7 @@ export default function Issues() {
     onSuccess: () => {
       setForm(false);
       setF({ title: "", description: "", event_id: "", severity: "MEDIUM" });
-      qc.invalidateQueries({queryKey:["issues"]})
+      qc.invalidateQueries();
     },
   });
 

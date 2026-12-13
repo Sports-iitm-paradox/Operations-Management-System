@@ -155,9 +155,6 @@ function GroundQuickActions(){
   useEffect(()=>{document.documentElement.classList.toggle("ground-mode",groundMode);try{localStorage.setItem("oms-ground-mode",groundMode?"on":"off")}catch{};return()=>document.documentElement.classList.remove("ground-mode")},[groundMode]);
   useEffect(()=>{setOpen(false)},[loc.pathname,loc.search]);
   const go=(to:string)=>{setOpen(false);nav(to)};
-  // Issues already has its own prominent Add Issue FAB; suppress the global
-  // floating quick-actions trigger there to prevent competing/overlapping CTAs.
-  if (loc.pathname.startsWith("/issues")) return null;
   return <div className="ground-actions">
     {open&&<div className="ground-action-menu" role="menu" aria-label="Ground operations shortcuts">
       <div className="ground-action-heading"><b>Quick actions</b><small>Common tasks, right here</small></div>
