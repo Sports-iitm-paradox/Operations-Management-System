@@ -51,7 +51,7 @@ function Detail({ i, onClose }: { i: any; onClose: () => void }) {
   });
   const as = useMutation({
     mutationFn: () => api(`/issues/${i.id}/assign`, "POST", { owner_id: owner }),
-    onSuccess: () => qc.invalidateQueries({queryKey:["issues"]});qc.invalidateQueries({queryKey:["hist",i.id]});,
+    onSuccess: () => {qc.invalidateQueries({queryKey:["issues"]});qc.invalidateQueries({queryKey:["hist",i.id]});},
   });
 
   return (

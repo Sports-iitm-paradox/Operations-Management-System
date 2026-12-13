@@ -42,7 +42,7 @@ function Detail({ e, onClose }: { e: any; onClose: () => void }) {
   const tr = useMutation({
     mutationFn: () =>
       api(`/events/${e.id}/transition`, "POST", { to: NEXT[e.status] }),
-    onSuccess: () => qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});,
+    onSuccess: () => {qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});},
   });
   const sv = useMutation({
     mutationFn: () =>
@@ -50,7 +50,7 @@ function Detail({ e, onClose }: { e: any; onClose: () => void }) {
         meet_url: links.meet_url || null,
         stream_url: links.stream_url || null,
       }),
-    onSuccess: () => qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});,
+    onSuccess: () => {qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["sessions"]});qc.invalidateQueries({queryKey:["event-assignments"]});},
   });
 
   return (

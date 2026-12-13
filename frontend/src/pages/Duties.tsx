@@ -17,7 +17,7 @@ export default function Duties() {
   const roster=useQuery({queryKey:["duty-roster"],queryFn:()=>api<any[]>("/duties?limit=200"),enabled:canManage});
   const members=useQuery({queryKey:["users"],queryFn:()=>api<any[]>("/users?limit=200"),enabled:canManage});
   const editDuty=useMutation({mutationFn:()=>api(`/duties/${editing.id}`,"PATCH",{...ef,starts_at:new Date(ef.starts_at).toISOString(),ends_at:new Date(ef.ends_at).toISOString()}),onSuccess:()=>{setEditing(null);qc.invalidateQueries({queryKey:["duties"]});qc.invalidateQueries({queryKey:["duty-roster"]});}});
-  const deleteDuty=useMutation({mutationFn:(d:any)=>api(`/duties/${d.id}`,"DELETE",{reason}),onSuccess:()=>qc.invalidateQueries({queryKey:["duties"]});qc.invalidateQueries({queryKey:["duty-roster"]});});
+  const deleteDuty=useMutation({mutationFn:(d:any)=>api(`/duties/${d.id}`,"DELETE",{reason}),onSuccess:()=>{qc.invalidateQueries({queryKey:["duties"]});qc.invalidateQueries({queryKey:["duty-roster"]});}});
   const createDuty=useMutation({mutationFn:async()=>{
     let sessionId=newDuty.session_id;
     if(!sessionId){
@@ -35,7 +35,7 @@ export default function Duties() {
   });
   const act = useMutation({
     mutationFn: (p: string) => api(p, "POST"),
-    onSuccess: () => qc.invalidateQueries({queryKey:["duties"]});qc.invalidateQueries({queryKey:["duty-roster"]});,
+    onSuccess: () => {qc.invalidateQueries({queryKey:["duties"]});qc.invalidateQueries({queryKey:["duty-roster"]});},
   });
 
   const live = (q.data || []).filter(

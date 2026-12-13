@@ -19,7 +19,7 @@ function Member({ u, w, users, onClose }: { u: any; w?: any; users: any[]; onClo
   });
   const [pw, setPw] = useState("");
   const [role, setRole] = useState(u.role);
-  const ok = { onSuccess: () => qc.invalidateQueries({queryKey:["users-all"]});qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["scopes"]}); };
+  const ok = { onSuccess: () => {qc.invalidateQueries({queryKey:["users-all"]});qc.invalidateQueries({queryKey:["events"]});qc.invalidateQueries({queryKey:["scopes"]});} };
   const save = useMutation({
     mutationFn: () =>
       api(`/users/${u.id}`, "PATCH", {
