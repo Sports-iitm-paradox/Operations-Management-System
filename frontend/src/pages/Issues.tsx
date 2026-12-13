@@ -184,7 +184,7 @@ export default function Issues() {
     onSuccess: () => {
       setForm(false);
       setF({ title: "", description: "", event_id: "", severity: "MEDIUM" });
-      qc.invalidateQueries({queryKey:["issues"]});qc.invalidateQueries({queryKey:["hist",i.id]});;
+      qc.invalidateQueries({queryKey:["issues"]})
     },
   });
 
