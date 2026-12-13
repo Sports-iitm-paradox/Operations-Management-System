@@ -2431,3 +2431,12 @@ html.ground-mode .ground-action-heading b{font-size:16px}
 .cc-task-attention{margin-top:18px;border-top:1px solid var(--line,#e2e8f0);padding-top:16px}.cc-task-attention>div:first-child{display:flex;flex-direction:column;gap:3px;margin-bottom:10px}.cc-task-attention small{color:var(--muted,#64748b);font-size:12px}.cc-task-attention>a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;border-radius:10px;text-decoration:none;color:inherit}.cc-task-attention>a:hover{background:var(--surface-soft,#f8fafc)}.cc-task-attention>a span{display:flex;flex-direction:column;gap:4px;min-width:0}.cc-task-attention>a span b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:1050px){.cc-task-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cc-task-kpi-head{align-items:flex-start;flex-direction:column}}
 @media(max-width:560px){.cc-task-kpi{padding:14px}.cc-task-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cc-task-kpi-grid strong{font-size:25px}}
+
+/* Mobile bottom-sheet safety: dialogs remain above the fixed navigation and scroll internally. */
+.scrim { z-index: 1000; padding: 8px 0 calc(76px + env(safe-area-inset-bottom)); align-items: flex-end; }
+.sheet { max-height: calc(100dvh - 88px - env(safe-area-inset-bottom)); overflow: hidden; display: flex; flex-direction: column; }
+.sheet-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+@media (min-width: 900px) {
+  .scrim { padding: 12px; align-items: center; }
+  .sheet { max-height: 90dvh; }
+}

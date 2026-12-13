@@ -452,6 +452,12 @@ export default function Calendar() {
 
   }, [anchorDate]);
 
+  const taskQuery = useQuery({
+    queryKey: ["calendar-tasks"],
+    queryFn: () => api<any[]>("/tasks?limit=200"),
+    ...LIVE,
+  });
+
   const q = useQuery({
 
     queryKey: ["cal", dayKey(qStart), dayKey(qEnd)],
@@ -501,6 +507,23 @@ export default function Calendar() {
   const today = dayKey(new Date());
 
   const agenda = by[sel] || [];
+  // Calendar task deadlines are personal: only tasks assigned to the signed-in user.
+  const assignedTasks = (taskQuery.data || []).filter((t: any) =>
+    t.assigned_to === me?.id && !!t.deadline
+  );
+  const tasksByDay = useMemo(() => {
+    const m: Record<string, any[]> = {};
+    assignedTasks.forEach((t: any) => {
+      const d = new Date(t.deadline);
+      if (!Number.isNaN(d.getTime())) {
+        const k = dayKey(d);
+        (m[k] = m[k] || []).push(t);
+      }
+    });
+    return m;
+  }, [taskQuery.data, me?.id]);
+  const selectedTasks = tasksByDay[sel] || [];
+
 
   const open = q.data?.find((s) => s.id === openId);
 
@@ -642,7 +665,7 @@ export default function Calendar() {
 
               const isSelected = k === sel;
 
-              const hasEvents = (by[k] || []).length > 0;
+              const hasEvents = (by[k] || []).length > 0 || (tasksByDay[k] || []).length > 0;
 
               const hasGap = (by[k] || []).some((s) => s.missing?.includes("POC"));
 
@@ -670,7 +693,7 @@ export default function Calendar() {
 
                     onClick={() => setSel(k)}
 
-                    aria-label={`${k}, ${by[k]?.length || 0} events`}
+                    aria-label={`${k}, ${(by[k]?.length || 0) + (tasksByDay[k]?.length || 0)} schedule items`}
 
                   >
 
@@ -710,7 +733,7 @@ export default function Calendar() {
 
               const k = dayKey(d);
 
-              const ss = by[k] || [];
+              const ss = by[k] || [];\n              const dayTaskCount = (tasksByDay[k] || []).length;
 
               const gap = ss.some((s) => s.missing?.includes("POC"));
 
@@ -748,7 +771,7 @@ export default function Calendar() {
 
                   <i className="dots">
 
-                    {ss.slice(0, 3).map((_, j) => (
+                    {[...ss, ...(tasksByDay[k] || [])].slice(0, 3).map((_, j) => (
 
                       <b key={j} className={gap ? "gap" : ""} />
 
@@ -776,7 +799,7 @@ export default function Calendar() {
 
         <span className="mu small">
 
-          {agenda.length} {agenda.length === 1 ? "event" : "events"}
+          {agenda.length + selectedTasks.length} {agenda.length + selectedTasks.length === 1 ? "item" : "items"}
 
         </span>
 
@@ -831,6 +854,35 @@ export default function Calendar() {
           })}
         </div>
       )}
+
+      {/* Assigned task deadlines on the selected date */}
+      {selectedTasks.length > 0 && (
+        <section style={{ marginTop: 18 }}>
+          <div className="section-header">
+            <h3>Task deadlines</h3>
+            <span className="mu small">{selectedTasks.length} assigned to you</span>
+          </div>
+          <div className="timeline-list">
+            {selectedTasks.map((t: any) => (
+              <div key={`task-${t.id}`} className="timeline-item">
+                <div className="timeline-time-col">
+                  <span className="time-large">{fmtT(t.deadline)}</span>
+                  <span className="time-ampm">DUE</span>
+                </div>
+                <div className="timeline-line-marker"><div className="marker-dot" /><div className="timeline-line" /></div>
+                <div className="timeline-card" style={{ cursor: "default" }}>
+                  <div className="timeline-card-content">
+                    <span className="timeline-event-name">{t.title}</span>
+                    <span className="timeline-event-sub">{t.event_name || t.event?.name || "Department task"}</span>
+                    <div className="timeline-badges-row"><Chip v={t.priority || "MEDIUM"} /><Chip v={t.status || "OPEN"} /></div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {taskQuery.isError && <Err e={taskQuery.error} />}
 
       {/* "Upcoming this week" Section */}
 
