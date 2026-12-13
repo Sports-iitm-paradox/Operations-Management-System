@@ -270,7 +270,7 @@ p {
 
 /* Main Content Area */
 .shell > main {
-  padding: 8px 18px calc(100px + env(safe-area-inset-bottom));
+  padding: 8px 18px calc(150px + env(safe-area-inset-bottom));
 }
 
 /* Bottom Tab Navigation */
@@ -1534,7 +1534,7 @@ input:focus, select:focus, textarea:focus {
 .fab {
   position: fixed;
   right: calc(50% - 220px);
-  bottom: calc(82px + env(safe-area-inset-bottom));
+  bottom: calc(112px + env(safe-area-inset-bottom));
   width: 56px;
   height: 56px;
   border-radius: 50%;
@@ -2415,4 +2415,14 @@ html.ground-mode .ground-action-heading b{font-size:16px}
 @media(max-width:899px){
  .desktop-sidebar{display:none!important}
  .tabs{z-index:100!important}
+}
+
+/* Mobile fixed glass tab bar clearance: keep final controls reachable above it. */
+@media (max-width: 767px) {
+  .shell > main {
+    padding-bottom: calc(168px + env(safe-area-inset-bottom));
+  }
+  .fab {
+    bottom: calc(112px + env(safe-area-inset-bottom));
+  }
 }
