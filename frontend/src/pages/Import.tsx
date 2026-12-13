@@ -87,6 +87,14 @@ export default function Import() {
         </div>
       </div>
 
+      <div className="card" style={{ padding: "18px", marginBottom: 14 }}>
+        <b>Sample workbook template</b>
+        <p className="mu small" style={{ margin: "6px 0 12px" }}>
+          Download the sample Excel workbook with all required worksheets, exact column headers and example rows. Replace the examples with your data, then upload it below.
+        </p>
+        <a className="btn block" href="/sample-import-workbook.xlsx" download="Sports-OMS-Sample-Import.xlsx">Download sample workbook</a>
+      </div>
+
       <div className="card" style={{ padding: "18px" }}>
         <p className="mu" style={{ fontSize: 13, marginBottom: 14 }}>
           Nothing is saved until you review the preview and confirm. Existing records are
