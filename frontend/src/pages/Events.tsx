@@ -164,6 +164,7 @@ export default function Events() {
   });
   const update = useMutation({mutationFn:()=>api(`/events/${editing.id}`,"PATCH",{code:f.code,name:f.name,department:f.department||null}),onSuccess:()=>{setEditing(null);qc.invalidateQueries({queryKey:["events"]})}});
   const del = useMutation({mutationFn:(id:string)=>api(`/events/${id}`,"DELETE",{reason}),onSuccess:()=>qc.invalidateQueries({queryKey:["events"]})});
+  const publish = useMutation({mutationFn:(id:string)=>api(`/events/${id}/transition`,"POST",{to:"PUBLISHED"}),onSuccess:()=>qc.invalidateQueries({queryKey:["events"]})});
   const open = q.data?.find((e) => e.id === openId);
 
   return (
@@ -178,6 +179,7 @@ export default function Events() {
         </button>
       </div>
 
+      <Err e={q.error || del.error || publish.error} />
       {q.data?.length === 0 && (
         <Empty t="No events yet. Create the first one." icon="cal" />
       )}
@@ -190,7 +192,8 @@ export default function Events() {
           </button>
           <div className="row-actions event-actions">
             <button className="btn-quiet" onClick={()=>{setEditing(e);setF({code:e.code,name:e.name,department:e.department||""})}}>Edit</button>
-            {e.status === "DRAFT" && <button className="btn-quiet danger" onClick={()=>{const why=prompt("Reason for deleting this draft event:",reason);if(why&&why.trim().length>=3){setReason(why);del.mutate(e.id)}}}>Delete draft</button>}
+            {e.status === "DRAFT" && <button className="btn-quiet danger" disabled={del.isPending} onClick={()=>{const why=prompt("Reason for deleting this draft event:",reason);if(why&&why.trim().length>=3){setReason(why);del.mutate(e.id)}}}>Delete draft</button>}
+
           </div>
         </article>
       ))}

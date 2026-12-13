@@ -367,14 +367,26 @@ def patch_event(eid: str, b: EventPatch, db=Depends(get_db), u=Depends(require("
 def delete_event(eid: str, b: ReasonIn, db=Depends(get_db), u=Depends(require("event.write"))):
     e = get_or_404(db, Event, eid)
     if e.status != "DRAFT": raise HTTPException(409, "Only draft events can be deleted. Archive active or completed events instead.")
-    has_history = any([
-        db.query(EventSession).filter_by(event_id=eid).first(), db.query(Issue).filter_by(event_id=eid).first(),
-        db.query(EventMilestone).filter_by(event_id=eid).first(), db.query(Task).filter_by(event_id=eid).first(),
-        db.query(Team).filter_by(event_id=eid).first(), db.query(Participant).filter_by(event_id=eid).first(),
-        db.query(Winner).filter_by(event_id=eid).first(), db.query(Document).filter_by(event_id=eid).first(),
+    sessions = db.query(EventSession).filter_by(event_id=eid).all()
+    session_ids = [x.id for x in sessions]
+    duties = db.query(Duty).filter(Duty.session_id.in_(session_ids)).all() if session_ids else []
+    has_protected_history = any([
+        db.query(Issue).filter_by(event_id=eid).first(),
+        db.query(EventMilestone).filter_by(event_id=eid).first(),
+        db.query(Task).filter_by(event_id=eid).first(),
+        db.query(Team).filter_by(event_id=eid).first(),
+        db.query(Participant).filter_by(event_id=eid).first(),
+        db.query(Winner).filter_by(event_id=eid).first(),
+        db.query(Document).filter_by(event_id=eid).first(),
+        any(d.checked_in_at or d.checked_out_at for d in duties),
     ])
-    if has_history: raise HTTPException(409, "This event has linked operational records. Archive it instead of deleting history.")
+    if has_protected_history:
+        raise HTTPException(409, "This draft has operational history (issues, attendance, teams, tasks, or documents). Archive it instead.")
     sv.audit(db, u, "event.delete", "event", e.id, {"code": e.code, "name": e.name}, None, b.reason)
+    # Draft-only planning artefacts are safe to remove; delete dependent duties before sessions.
+    if session_ids:
+        db.query(Duty).filter(Duty.session_id.in_(session_ids)).delete(synchronize_session=False)
+        db.query(EventSession).filter(EventSession.id.in_(session_ids)).delete(synchronize_session=False)
     db.query(EventScope).filter_by(event_id=eid).delete(synchronize_session=False)
     db.delete(e); commit(db); return {"ok": True, "deleted_id": eid}
 
