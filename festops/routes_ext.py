@@ -275,7 +275,35 @@ def validate_task_refs(db, event_id, vertical_id, assigned_to):
 
 
 @api_ext.post("/tasks", status_code=201)
+def task_assignment_allowed(db, creator, target_id):
+    # Self-assignment is always allowed.
+    if not target_id or target_id == creator.id:
+        return True
+    target = db.get(User, target_id)
+    if not target or not target.active:
+        return False
+    role = creator.role
+    if role == "CORE":
+        return True
+    if role == "DEPUTY_CORE":
+        return target.role != "CORE"
+    if role == "SUPER_COORDINATOR":
+        return target.role not in {"CORE", "DEPUTY_CORE"}
+    if role == "COORDINATOR":
+        # Direct reports only; only active volunteers are assignable.
+        return target.role == "VOLUNTEER" and target.reports_to_id == creator.id
+    if role == "VOLUNTEER":
+        return False
+    return False
+
+
+def enforce_task_assignment(db, creator, target_id):
+    if not task_assignment_allowed(db, creator, target_id):
+        raise HTTPException(403, "You may create tasks only for yourself or team members within your reporting hierarchy")
+
+
 def create_task(b: TaskIn, db=Depends(get_db), u=Depends(require("task.create"))):
+    enforce_task_assignment(db, u, b.assigned_to)
     validate_task_refs(db, b.event_id, b.vertical_id, b.assigned_to)
     t = Task(**b.model_dump(), assigned_by=u.id, status="OPEN")
     db.add(t); db.flush()
@@ -310,6 +338,8 @@ def update_task(tid: str, b: TaskPatch, db=Depends(get_db), u=Depends(require("t
     t = get_or_404(db, Task, tid)
     require_task_manage(u, t)
     patch = b.model_dump(exclude_unset=True)
+    if "assigned_to" in patch:
+        enforce_task_assignment(db, u, patch.get("assigned_to"))
     validate_task_refs(db, patch.get("event_id", t.event_id), patch.get("vertical_id", t.vertical_id), patch.get("assigned_to", t.assigned_to))
     before = {k: getattr(t, k) for k in patch}
     old_assignee = t.assigned_to
