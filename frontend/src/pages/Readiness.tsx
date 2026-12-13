@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useQueries } from "@tanstack/react-query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useMe } from "../me";
@@ -13,11 +12,6 @@ export default function Readiness(){
  const qc=useQueryClient(), me=useMe(); const [chosen,setChosen]=useState(""); const [title,setTitle]=useState(""); const [description,setDescription]=useState("");
  const ev=useQuery({queryKey:["events"],queryFn:()=>api<any[]>("/events")}); const id=chosen||ev.data?.[0]?.id||"";
  const r=useQuery({queryKey:["readiness",id],queryFn:()=>api<Readiness>(`/events/${id}/readiness`),enabled:!!id});
- const allReadiness=useQueries({queries:(ev.data||[]).map((event:any)=>({queryKey:["readiness",event.id],queryFn:()=>api<Readiness>(`/events/${event.id}/readiness`),enabled:!!event.id}))});
- const tasks=useQuery({queryKey:["tasks"],queryFn:()=>api<any[]>("/tasks?limit=200")});
- const taskRows=tasks.data||[];
- const openTasks=taskRows.filter(t=>!["DONE","CANCELLED"].includes(t.status));
- const overdueTasks=openTasks.filter(t=>t.deadline&&new Date(t.deadline).getTime()<Date.now());
  const refresh=()=>qc.invalidateQueries({queryKey:["readiness",id]});
  const create=useMutation({mutationFn:()=>api(`/events/${id}/readiness/checks`,"POST",{title:title.trim(),description:description.trim()||null}),onSuccess:()=>{setTitle("");setDescription("");refresh();}});
  const edit=useMutation({mutationFn:({check,completed}:{check:Check;completed:boolean})=>api(`/events/${id}/readiness/checks/${check.id}`,"PATCH",{completed}),onSuccess:refresh});
@@ -26,12 +20,6 @@ export default function Readiness(){
  const canAuthor=CAN_AUTHOR.includes(me?.role);
  return <section className="workspace readiness-page"><div className="page-head"><div><div className="eyebrow">EVENT CONTROL</div><h1>Readiness</h1><p>Track standard checkpoints and build the event-specific checklist.</p></div></div>
  <div className="readiness-select"><label>Event</label><select value={id} onChange={e=>setChosen(e.target.value)}>{ev.data?.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></div>
- {!ev.isLoading&&!ev.isError&&(ev.data||[]).length>0&&<div className="readiness-overview">
- <div className="readiness-overview-head"><div><h2>Department readiness overview</h2><p>All events at a glance. Select an event card to open its detailed checkpoints below.</p></div><div className="readiness-overview-stats"><span><b>{allReadiness.filter(q=>q.data?.score===100).length}</b> fully ready</span><span><b>{overdueTasks.length}</b> overdue tasks</span></div></div>
- <div className="readiness-overview-grid">{(ev.data||[]).map((event:any,i:number)=>{const q=allReadiness[i],d=q.data;return <button type="button" className={`readiness-event-card ${id===event.id?"active":""}`} key={event.id} onClick={()=>setChosen(event.id)}><div className="readiness-event-card-top"><b>{event.name}</b><span>{d?`${d.score}%`:q.isError?"Unavailable":"Loading…"}</span></div><div className="readiness-mini-track"><span style={{width:`${d?.score||0}%`}}/></div><small>{d?`${d.completed}/${d.total} checkpoints complete`:q.isError?"Readiness could not be fetched":"Fetching checkpoints"}</small></button>})}</div>
- <div className="readiness-task-strip"><div><b>Task pulse</b><small>{openTasks.length} active · {overdueTasks.length} overdue · {taskRows.filter(t=>t.status==="DONE").length} completed</small></div><span className="spacer"/><button className="btn-quiet" onClick={()=>window.location.href="/tasks"}>Open task board →</button></div>
- {overdueTasks.slice(0,4).length>0&&<div className="readiness-overdue"><b>Needs attention</b>{overdueTasks.slice(0,4).map(t=><div key={t.id}><span>{t.title}</span><small>{t.event_id?(ev.data||[]).find((e:any)=>e.id===t.event_id)?.name||"Event task":"Department-wide"} · overdue</small></div>)}</div>}
- </div>}
  {ev.isLoading&&<p className="mu">Loading event list…</p>}{ev.isError&&<div className="readiness-error"><Err e={ev.error}/><p>Could not load events. Check API health, authentication and deployment logs.</p><button className="btn-quiet" onClick={()=>ev.refetch()}>Retry event list</button></div>}
  {!ev.isLoading&&!ev.isError&&(ev.data||[]).length===0&&<div className="empty-state"><b>No events yet</b><p>Create or import an event before tracking readiness.</p></div>}
  {r.isLoading&&!!id&&<p className="mu">Loading readiness checkpoints…</p>}{r.isError&&<div className="readiness-error"><Err e={r.error}/><p>Readiness request failed. Use the request reference in server logs to diagnose the backend error.</p><button className="btn-quiet" onClick={()=>r.refetch()}>Retry readiness</button></div>}

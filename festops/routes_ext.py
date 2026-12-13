@@ -292,9 +292,19 @@ def get_task(tid: str, db=Depends(get_db), u=Depends(current_user)):
     return row(t)
 
 
+def can_manage_task(u, task):
+    # Core/Deputy Core can manage any task; other task managers only their own.
+    return u.role in {"CORE", "DEPUTY_CORE"} or task.assigned_by == u.id
+
+def require_task_owner_or_core(u, task):
+    if not can_manage_task(u, task):
+        raise HTTPException(403, "Only the task creator or Core/Deputy Core may edit or delete this task")
+
+
 @api_ext.patch("/tasks/{tid}")
 def update_task(tid: str, b: TaskPatch, db=Depends(get_db), u=Depends(require("task.create"))):
     t = get_or_404(db, Task, tid)
+    require_task_owner_or_core(u, t)
     patch = b.model_dump(exclude_unset=True)
     validate_task_refs(db, patch.get("event_id", t.event_id), patch.get("vertical_id", t.vertical_id), patch.get("assigned_to", t.assigned_to))
     before = {k: getattr(t, k) for k in patch}
@@ -345,7 +355,9 @@ def add_task_comment(tid: str, b: TaskCommentIn, db=Depends(get_db), u=Depends(c
 
 @api_ext.post("/tasks/{tid}/dependencies", status_code=201)
 def add_task_dependency(tid: str, b: TaskDependencyIn, db=Depends(get_db), u=Depends(require("task.create"))):
-    get_or_404(db, Task, tid); get_or_404(db, Task, b.depends_on_task_id)
+    target = get_or_404(db, Task, tid); dependency = get_or_404(db, Task, b.depends_on_task_id)
+    require_task_owner_or_core(u, target)
+    require_task_owner_or_core(u, dependency)
     if tid == b.depends_on_task_id:
         raise HTTPException(409, "A task cannot depend on itself")
     # Adding A -> B is invalid if B already transitively depends on A.
@@ -576,6 +588,7 @@ def delete_vertical(vid: str, db=Depends(get_db), u=Depends(require("vertical.ma
 @api_ext.delete("/tasks/{tid}", status_code=204)
 def delete_task(tid: str, db=Depends(get_db), u=Depends(require("task.create"))):
     t = get_or_404(db, Task, tid)
+    require_task_owner_or_core(u, t)
     if db.query(TaskDependency).filter(
         (TaskDependency.task_id == tid) | (TaskDependency.depends_on_task_id == tid)
     ).count():
