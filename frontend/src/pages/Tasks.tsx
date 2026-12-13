@@ -4,6 +4,40 @@ import { api } from "../api";
 import { useMe } from "../me";
 import { Err, Empty, Field, Sheet, Chip, fmtDT } from "../ui";
 
+
+const humanize = (v:any) => {
+ if (v == null || v === "") return "Not set";
+ if (typeof v === "boolean") return v ? "Yes" : "No";
+ if (typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(v)) return v;
+ if (typeof v === "string") return v.replace(/_/g," ").toLowerCase().replace(/\b\w/g,(c)=>c.toUpperCase());
+ return String(v);
+};
+const auditAction = (action:string) => ({
+ "task.create":"Task created",
+ "task.update":"Task details edited",
+ "task.status":"Status changed",
+ "task.assign":"Task reassigned",
+ "task.delete":"Task deleted",
+ "task.comment":"Progress update added",
+}[action] || action.replace(/^task\./,"").replace(/[._]/g," ").replace(/\b\w/g,(c)=>c.toUpperCase()));
+const auditSummary = (h:any, users:any[]) => {
+ const a=h.after||{}, b=h.before||{};
+ const person=(id:any)=>users.find((u:any)=>u.id===id)?.name||users.find((u:any)=>u.id===id)?.full_name||humanize(id);
+ if (h.action==="task.status") return `Status: ${humanize(a.status||b.status)}`;
+ if (h.action==="task.create") {
+  const parts=[a.priority&&`Priority: ${humanize(a.priority)}`,a.assigned_to&&`Assigned to: ${person(a.assigned_to)}`,a.deadline&&`Deadline: ${fmtDT(a.deadline)}`].filter(Boolean);
+  return parts.length?parts.join(" · "):"Task was added to the system.";
+ }
+ const keys=Object.keys(a);
+ if (!keys.length) return "Activity recorded.";
+ return keys.map(k=>{
+  const label=({assigned_to:"Assignee",priority:"Priority",deadline:"Deadline",title:"Title",description:"Description",status:"Status",event_id:"Event",vertical_id:"Vertical"} as any)[k]||humanize(k);
+  const val=k==="assigned_to"?person(a[k]):k==="deadline"?fmtDT(a[k]):humanize(a[k]);
+  const old=b[k]!==undefined?` (was ${k==="assigned_to"?person(b[k]):humanize(b[k])})`:"";
+  return `${label}: ${val}${old}`;
+ }).join(" · ");
+};
+
 const STATUSES = ["OPEN","IN_PROGRESS","BLOCKED","DONE","CANCELLED"];
 const PRIORITIES = ["LOW","MEDIUM","HIGH","CRITICAL"];
 const blank = {title:"",description:"",event_id:"",vertical_id:"",assigned_to:"",priority:"MEDIUM",deadline:""};
@@ -32,7 +66,7 @@ export default function Tasks(){
  <div className="filter-pills">{["ALL",...STATUSES].map(x=><button className={filter===x?"selected":""} key={x} onClick={()=>setFilter(x)}>{x.replaceAll("_"," ")}{x==="ALL"?` · ${tasks.data?.length||0}`:""}</button>)}</div>
  {tasks.isLoading&&<div className="empty-state">Loading task queue…</div>}{tasks.isError&&<Err e={tasks.error}/>}{list.length===0&&!tasks.isLoading&&<Empty t="No tasks in this view."/>}
  <div className="task-grid">{list.map(t=><article className="ops-card" key={t.id}><div className="ops-card-top"><span className={`priority-dot p-${String(t.priority).toLowerCase()}`}/><span className="muted-cap">{t.priority}</span><span className="spacer"/><Chip v={t.status}/></div><h3>{t.title}</h3><p className="task-desc">{t.description}</p><div className="task-meta"><span>Due {t.deadline?fmtDT(t.deadline):"No deadline"}</span><span>{users.data?.find((u:any)=>u.id===t.assigned_to)?.name|| (t.assigned_to?"Assigned":"Unassigned")}</span></div><div className="task-actions"><button className="btn-quiet" onClick={()=>setDetail(t)}>Updates & dependencies</button><div className="task-status-actions">{["IN_PROGRESS","BLOCKED","DONE"].filter(s=>s!==t.status).map(s=><button key={s} className={`btn-quiet task-${s.toLowerCase()}`} disabled={status.isPending} onClick={()=>status.mutate({id:t.id,s})}>{s.replace("_"," ")}</button>)}</div>{(me?.role==="CORE"||me?.role==="DEPUTY_CORE"||t.assigned_by===me?.id)&&<button className="btn-quiet" onClick={()=>open(t)}>Edit</button>}{(me?.role==="CORE"||me?.role==="DEPUTY_CORE"||t.assigned_by===me?.id)&&<button className="btn-quiet danger" onClick={()=>{if(confirm(`Delete “${t.title}”? This cannot be undone.`))del.mutate(t.id)}}>Delete</button>}</div></article>)}</div>
- {detail&&<Sheet title={`Task activity · ${detail.title}`} onClose={()=>setDetail(null)}><div className="task-detail-section"><h3>Comments & progress updates</h3><p className="form-hint">Use updates to record blockers, handovers, reopen reasons and completion evidence links.</p><div className="task-comment-list">{comments.data?.map((c:any)=><article key={c.id}><p>{c.comment}</p><small>{c.author_id===me?.id?"You":c.author_id} · {fmtDT(c.created_at)}</small></article>)}{comments.data?.length===0&&<small>No updates yet.</small>}</div><textarea rows={3} value={comment} onChange={e=>setComment(e.target.value)} placeholder="Progress update, blocker, reopen reason, or evidence URL…"/><button className="btn block" disabled={!comment.trim()||addComment.isPending} onClick={()=>addComment.mutate()}>Post update</button></div><div className="task-detail-section"><h3>Audit history</h3>{history.data?.map((h:any)=><article key={h.id}><b>{h.action}</b><small>{fmtDT(h.at)} · {h.actor_id||"System"}</small><pre>{JSON.stringify(h.after||{},null,2)}</pre></article>)}</div><div className="task-detail-section"><h3>Dependencies</h3><p className="form-hint">This task is waiting on the following predecessor tasks.</p>{deps.data?.map(id=><p key={id}>{(tasks.data||[]).find((x:any)=>x.id===id)?.title||id}</p>)}<div className="form-row"><select value={dependency} onChange={e=>setDependency(e.target.value)}><option value="">Select prerequisite task</option>{(tasks.data||[]).filter((x:any)=>x.id!==detail.id).map((x:any)=><option key={x.id} value={x.id}>{x.title}</option>)}</select><button className="btn-quiet" disabled={!dependency||addDependency.isPending} onClick={()=>addDependency.mutate()}>Add</button></div><small className="form-hint">The API rejects circular dependency chains.</small></div><Err e={addComment.error||addDependency.error}/></Sheet>}
+ {detail&&<Sheet title={`Task activity · ${detail.title}`} onClose={()=>setDetail(null)}><div className="task-detail-section"><h3>Comments & progress updates</h3><p className="form-hint">Use updates to record blockers, handovers, reopen reasons and completion evidence links.</p><div className="task-comment-list">{comments.data?.map((c:any)=><article key={c.id}><p>{c.comment}</p><small>{c.author_id===me?.id?"You":c.author_id} · {fmtDT(c.created_at)}</small></article>)}{comments.data?.length===0&&<small>No updates yet.</small>}</div><textarea rows={3} value={comment} onChange={e=>setComment(e.target.value)} placeholder="Progress update, blocker, reopen reason, or evidence URL…"/><button className="btn block" disabled={!comment.trim()||addComment.isPending} onClick={()=>addComment.mutate()}>Post update</button></div><div className="task-detail-section"><h3>Audit history</h3>{history.data?.map((h:any)=><article className="task-audit-card" key={h.id}><div className="task-audit-heading"><b>{auditAction(h.action)}</b><small>{fmtDT(h.at)}</small></div><p>{auditSummary(h,users.data||[])}</p><small className="task-audit-actor">By {((users.data||[]).find((u:any)=>u.id===h.actor_id)?.name)||((users.data||[]).find((u:any)=>u.id===h.actor_id)?.full_name)||"System"}</small></article>)}</div><div className="task-detail-section"><h3>Dependencies</h3><p className="form-hint">This task is waiting on the following predecessor tasks.</p>{deps.data?.map(id=><p key={id}>{(tasks.data||[]).find((x:any)=>x.id===id)?.title||id}</p>)}<div className="form-row"><select value={dependency} onChange={e=>setDependency(e.target.value)}><option value="">Select prerequisite task</option>{(tasks.data||[]).filter((x:any)=>x.id!==detail.id).map((x:any)=><option key={x.id} value={x.id}>{x.title}</option>)}</select><button className="btn-quiet" disabled={!dependency||addDependency.isPending} onClick={()=>addDependency.mutate()}>Add</button></div><small className="form-hint">The API rejects circular dependency chains.</small></div><Err e={addComment.error||addDependency.error}/></Sheet>}
  {editing!==null&&<Sheet title={editing.id?"Edit task":"Create task"} onClose={()=>setEditing(null)}><Field l="Task title"><input value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/></Field><Field l="Description"><textarea rows={4} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></Field><Field l="Event"><select value={form.event_id||""} onChange={e=>setForm({...form,event_id:e.target.value})}><option value="">Department-wide</option>{events.data?.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></Field><Field l="Vertical"><select value={form.vertical_id||""} onChange={e=>setForm({...form,vertical_id:e.target.value})}><option value="">No vertical</option>{verticals.data?.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></Field><Field l="Assignee"><select value={form.assigned_to||""} onChange={e=>setForm({...form,assigned_to:e.target.value})}><option value="">Unassigned</option>{users.data?.filter((u:any)=>u.active).map((u:any)=><option key={u.id} value={u.id}>{u.name} · {u.role}</option>)}</select>{users.isError&&<small className="form-hint">Could not load people. Task can still be created unassigned.</small>}</Field><Field l="Priority"><select value={form.priority} onChange={e=>setForm({...form,priority:e.target.value})}>{PRIORITIES.map(p=><option key={p}>{p}</option>)}</select></Field><Field l="Deadline"><input type="datetime-local" value={form.deadline||""} onChange={e=>setForm({...form,deadline:e.target.value})}/></Field><Err e={save.error}/>{save.isError&&<p className="form-hint">Save failed. Check the event, vertical and assignee are still active, then retry.</p>}<button className="btn block" disabled={form.title.trim().length<3||save.isPending} onClick={()=>save.mutate()}>{save.isPending?"Saving…":"Save task"}</button></Sheet>}
  </section>;
 }

@@ -193,9 +193,14 @@ export default function Issues() {
 
   return (
     <>
-      <div className="cal-title-section">
-        <h1>Issues</h1>
-        <div className="cal-title-sub">Report, track and resolve event escalations</div>
+      <div className="issues-page-heading">
+        <div className="cal-title-section">
+          <h1>Issues</h1>
+          <div className="cal-title-sub">Report, track and resolve event escalations</div>
+        </div>
+        <button className="btn issues-add-button" onClick={() => setForm(true)}>
+          <Icon n="plus" s={18} /> Report issue
+        </button>
       </div>
 
       <div className="btns" style={{ marginBottom: 14 }}>
@@ -238,15 +243,6 @@ export default function Issues() {
           <small className="mu">Resolve by {fmtDT(i.resolve_by)}</small>
         </button>
       ))}
-
-      {/* FAB: Report Issue */}
-      <button
-        className="fab"
-        onClick={() => setForm(true)}
-        aria-label="Report issue"
-      >
-        <Icon n="plus" s={26} />
-      </button>
 
       {open && <Detail i={open} onClose={() => setOpen(null)} />}
 

@@ -2440,3 +2440,8 @@ html.ground-mode .ground-action-heading b{font-size:16px}
   .scrim { padding: 12px; align-items: center; }
   .sheet { max-height: 90dvh; }
 }
+
+.task-audit-card{padding:14px 16px;margin:10px 0;border:1px solid var(--border,#e2e8f0);border-radius:12px;background:var(--surface,#fff)}.task-audit-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}.task-audit-heading small,.task-audit-actor{color:var(--muted,#64748b)}.task-audit-card p{margin:8px 0;line-height:1.5;overflow-wrap:anywhere}
+
+.issues-page-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}.issues-page-heading .cal-title-section{margin-bottom:0}.issues-add-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;flex-shrink:0}
+@media(max-width:640px){.issues-page-heading{align-items:center;gap:12px}.issues-page-heading h1{font-size:clamp(24px,6vw,34px)}.issues-page-heading .cal-title-sub{max-width:42vw;font-size:13px;line-height:1.35}.issues-add-button{padding:10px 12px;font-size:13px}}
