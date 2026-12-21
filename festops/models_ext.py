@@ -252,6 +252,15 @@ class EventPermissionGrant(Base):
     __table_args__ = (UniqueConstraint("user_id", "event_id", "permission", name="uq_event_permission_grant"),)
 
 
+class InventoryFullAccessGrant(Base):
+    __tablename__ = "inventory_full_access_grants"
+    id: Mapped[str] = PK()
+    user_id: Mapped[str] = FK("users.id", index=True)
+    granted_by_id: Mapped[str] = FK("users.id")
+    created_at = D(default=now)
+    __table_args__ = (UniqueConstraint("user_id", name="uq_inventory_full_access_user"),)
+
+
 class InventoryAsset(Base):
     __tablename__ = "inventory_assets"
     id: Mapped[str] = PK()

@@ -5,16 +5,21 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, case
 from .models import Audit, Event, User
-from .models_ext import InventoryItem, InventoryTransaction, EventPermissionGrant, InventoryAsset, InventoryAssetPhoto
+from .models_ext import InventoryItem, InventoryTransaction, EventPermissionGrant, InventoryFullAccessGrant, InventoryAsset, InventoryAssetPhoto
 from .security import current_user, get_db, GLOBAL
 from .services import row
 
 router = APIRouter(prefix="/api/v1")
 
+def has_full_inventory_access(db, u):
+    return u.role in GLOBAL or db.query(InventoryFullAccessGrant).filter_by(user_id=u.id).first() is not None
+
 def require_core(u):
     if u.role not in GLOBAL: raise HTTPException(403,"Core or Deputy Core access required")
+def require_inventory_admin(db, u):
+    if not has_full_inventory_access(db, u): raise HTTPException(403,"Full inventory access required")
 def scoped(db,u,event_id):
-    if u.role in GLOBAL: return
+    if has_full_inventory_access(db, u): return
     if not db.query(EventPermissionGrant).filter(EventPermissionGrant.user_id==u.id,EventPermissionGrant.event_id==event_id,EventPermissionGrant.permission.in_(("inventory.issue","inventory.view"))).first():
         raise HTTPException(404,"Event not found")
 class ItemIn(BaseModel):
@@ -28,13 +33,13 @@ class TxIn(BaseModel):
 
 @router.post("/inventory/items",status_code=201)
 def create_item(b:ItemIn,db=Depends(get_db),u=Depends(current_user)):
-    require_core(u); x=InventoryItem(**b.model_dump(),created_by=u.id); db.add(x)
+    require_inventory_admin(db,u); x=InventoryItem(**b.model_dump(),created_by=u.id); db.add(x)
     try: db.commit()
     except Exception: db.rollback(); raise HTTPException(409,"Inventory code already exists or values conflict")
     return row(x)
 @router.get("/inventory/items")
 def items(db=Depends(get_db),u=Depends(current_user)):
-    if u.role not in GLOBAL and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first(): raise HTTPException(403,"Inventory access not granted")
+    if not has_full_inventory_access(db,u) and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first(): raise HTTPException(403,"Inventory access not granted")
     out=[]
     for x in db.query(InventoryItem).filter_by(active=True).order_by(InventoryItem.category,InventoryItem.name):
         signed=db.query(func.coalesce(func.sum(InventoryTransaction.quantity * case((InventoryTransaction.action.in_(("ISSUE","CONSUME","DAMAGE")), -1), else_=1)),0)).filter_by(item_id=x.id).scalar()
@@ -47,7 +52,7 @@ class ItemPatch(BaseModel):
 
 @router.patch("/inventory/items/{item_id}")
 def update_item(item_id:str,b:ItemPatch,db=Depends(get_db),u=Depends(current_user)):
-    require_core(u); x=db.get(InventoryItem,item_id)
+    require_inventory_admin(db,u); x=db.get(InventoryItem,item_id)
     if not x or not x.active: raise HTTPException(404,"Inventory item not found")
     changes=b.model_dump(exclude_unset=True)
     if "total_quantity" in changes and changes["total_quantity"] is not None:
@@ -61,7 +66,7 @@ def update_item(item_id:str,b:ItemPatch,db=Depends(get_db),u=Depends(current_use
 
 @router.delete("/inventory/items/{item_id}")
 def deactivate_item(item_id:str,db=Depends(get_db),u=Depends(current_user)):
-    require_core(u); x=db.get(InventoryItem,item_id)
+    require_inventory_admin(db,u); x=db.get(InventoryItem,item_id)
     if not x or not x.active: raise HTTPException(404,"Inventory item not found")
     issued=db.query(func.coalesce(func.sum(InventoryTransaction.quantity),0)).filter_by(item_id=x.id,action="ISSUE").scalar() or 0
     returned=db.query(func.coalesce(func.sum(InventoryTransaction.quantity),0)).filter_by(item_id=x.id,action="RETURN").scalar() or 0
@@ -73,14 +78,14 @@ class AssetIn(BaseModel):
 
 @router.get("/inventory/assets")
 def assets(item_id:str|None=None,db=Depends(get_db),u=Depends(current_user)):
-    require_core(u)
+    require_inventory_admin(db,u)
     q=db.query(InventoryAsset).order_by(InventoryAsset.serial_number)
     if item_id: q=q.filter_by(item_id=item_id)
     return [{**row(a), "photo_count": db.query(func.count(InventoryAssetPhoto.id)).filter_by(asset_id=a.id).scalar()} for a in q.limit(1000).all()]
 
 @router.post("/inventory/assets",status_code=201)
 def create_asset(b:AssetIn,db=Depends(get_db),u=Depends(current_user)):
-    require_core(u); item=db.get(InventoryItem,b.item_id)
+    require_inventory_admin(db,u); item=db.get(InventoryItem,b.item_id)
     if not item or not item.active: raise HTTPException(404,"Inventory item not found")
     if item.tracking_mode!="SERIALIZED": raise HTTPException(422,"Switch this catalogue item to Serialized tracking first")
     a=InventoryAsset(**b.model_dump()); db.add(a)
@@ -88,9 +93,46 @@ def create_asset(b:AssetIn,db=Depends(get_db),u=Depends(current_user)):
     except Exception: db.rollback(); raise HTTPException(409,"That serial number already exists for this item")
     return row(a)
 
+class AssetPatch(BaseModel):
+    serial_number: str = Field(min_length=1, max_length=120)
+    condition: Literal["GOOD","DAMAGED","MISSING","UNDER_REPAIR"] = "GOOD"
+    notes: str | None = None
+
+@router.patch("/inventory/assets/{asset_id}")
+def update_asset(asset_id: str, b: AssetPatch, db=Depends(get_db), u=Depends(current_user)):
+    require_inventory_admin(db,u)
+    asset = db.get(InventoryAsset, asset_id)
+    if not asset:
+        raise HTTPException(404, "Serialized asset not found")
+    asset.serial_number = b.serial_number.strip()
+    asset.condition = b.condition
+    asset.notes = b.notes
+    db.add(Audit(actor_id=u.id, action="inventory.asset.update", entity="inventory_asset",
+                 entity_id=asset.id, after=b.model_dump(), reason="Serialized asset updated"))
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(409, "That serial number already exists for this inventory item")
+    return row(asset)
+
+@router.delete("/inventory/assets/{asset_id}")
+def delete_asset(asset_id: str, db=Depends(get_db), u=Depends(current_user)):
+    require_inventory_admin(db,u)
+    asset = db.get(InventoryAsset, asset_id)
+    if not asset:
+        raise HTTPException(404, "Serialized asset not found")
+    db.query(InventoryAssetPhoto).filter_by(asset_id=asset_id).delete(synchronize_session=False)
+    db.add(Audit(actor_id=u.id, action="inventory.asset.delete", entity="inventory_asset",
+                 entity_id=asset.id, before={"serial_number": asset.serial_number, "item_id": asset.item_id},
+                 reason="Serialized asset and its photos deleted"))
+    db.delete(asset)
+    db.commit()
+    return {"deleted": True}
+
 @router.get("/inventory/assets/{asset_id}/photos")
 def asset_photos(asset_id:str,db=Depends(get_db),u=Depends(current_user)):
-    require_core(u)
+    require_inventory_admin(db,u)
     if not db.get(InventoryAsset,asset_id): raise HTTPException(404,"Asset not found")
     return [row(p) for p in db.query(InventoryAssetPhoto).filter_by(asset_id=asset_id).order_by(InventoryAssetPhoto.created_at)]
 
@@ -98,7 +140,7 @@ def asset_photos(asset_id:str,db=Depends(get_db),u=Depends(current_user)):
 async def add_asset_photo(asset_id:str,request:Request,filename:str="photo.jpg",db=Depends(get_db),u=Depends(current_user)):
     asset=db.get(InventoryAsset,asset_id)
     if not asset: raise HTTPException(404,"Asset not found")
-    if u.role not in GLOBAL: raise HTTPException(403,"Core or Deputy Core access required")
+    if not has_full_inventory_access(db,u): raise HTTPException(403,"Full inventory access required")
     data=await request.body()
     if not data or len(data)>3*1024*1024: raise HTTPException(413,"Photo must be between 1 byte and 3 MB")
     kind="image/jpeg" if data[:3]==b"\xff\xd8\xff" else "image/png" if data[:8]==b"\x89PNG\r\n\x1a\n" else "image/webp" if data[:4]==b"RIFF" and data[8:12]==b"WEBP" else None
@@ -106,9 +148,23 @@ async def add_asset_photo(asset_id:str,request:Request,filename:str="photo.jpg",
     if db.query(InventoryAssetPhoto).filter_by(asset_id=asset_id).count()>=20: raise HTTPException(409,"Photo limit reached for this serial number")
     photo=InventoryAssetPhoto(asset_id=asset_id,uploader_id=u.id,filename=filename[:180],content_type=kind,size=len(data),data=data); db.add(photo); db.commit(); return row(photo)
 
+@router.delete("/inventory/asset-photos/{photo_id}")
+def delete_asset_photo(photo_id: str, db=Depends(get_db), u=Depends(current_user)):
+    require_inventory_admin(db,u)
+    photo = db.get(InventoryAssetPhoto, photo_id)
+    if not photo:
+        raise HTTPException(404, "Photo not found")
+    asset_id = photo.asset_id
+    db.add(Audit(actor_id=u.id, action="inventory.asset_photo.delete", entity="inventory_asset_photo",
+                 entity_id=photo.id, before={"asset_id": asset_id, "filename": photo.filename},
+                 reason="Incorrect condition photo deleted"))
+    db.delete(photo)
+    db.commit()
+    return {"deleted": True}
+
 @router.get("/inventory/asset-photos/{photo_id}")
 def get_asset_photo(photo_id:str,db=Depends(get_db),u=Depends(current_user)):
-    require_core(u)
+    require_inventory_admin(db,u)
     photo=db.get(InventoryAssetPhoto,photo_id)
     if not photo: raise HTTPException(404,"Photo not found")
     return Response(photo.data,media_type=photo.content_type,headers={"Content-Disposition":f'inline; filename="{photo.filename}"',"Cache-Control":"private, max-age=3600"})
@@ -117,7 +173,7 @@ def get_asset_photo(photo_id:str,db=Depends(get_db),u=Depends(current_user)):
 @router.get("/inventory/export/catalogue")
 def export_catalogue(db=Depends(get_db),u=Depends(current_user)):
     import csv, io
-    if u.role not in GLOBAL and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first(): raise HTTPException(403,"Inventory access not granted")
+    if not has_full_inventory_access(db,u) and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first(): raise HTTPException(403,"Inventory access not granted")
     out=io.StringIO(); w=csv.writer(out)
     w.writerow(["Item code","Item","Category","Unit","Tracking mode","Total quantity","Available quantity","Active"])
     for x in db.query(InventoryItem).order_by(InventoryItem.category,InventoryItem.name).all():
@@ -128,7 +184,7 @@ def export_catalogue(db=Depends(get_db),u=Depends(current_user)):
 @router.get("/inventory/export/assets")
 def export_assets(db=Depends(get_db),u=Depends(current_user)):
     import csv, io
-    require_core(u)
+    require_inventory_admin(db,u)
     out=io.StringIO(); w=csv.writer(out)
     w.writerow(["Item code","Item","Category","Serial number","Condition","Notes","Photo count","Created at"])
     q=db.query(InventoryAsset,InventoryItem).join(InventoryItem,InventoryItem.id==InventoryAsset.item_id).order_by(InventoryItem.name,InventoryAsset.serial_number)
@@ -140,18 +196,52 @@ def export_assets(db=Depends(get_db),u=Depends(current_user)):
 @router.get("/inventory/export/movements")
 def export_movements(format:Literal["csv"]="csv",db=Depends(get_db),u=Depends(current_user)):
     import csv, io
-    if u.role not in GLOBAL and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first(): raise HTTPException(403,"Inventory access not granted")
+    if not has_full_inventory_access(db,u) and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first(): raise HTTPException(403,"Inventory access not granted")
     out=io.StringIO(); w=csv.writer(out); w.writerow(["Timestamp","Item code","Item","Event","Action","Quantity","Unit","Event POC","Condition","Note","Recorded by"])
     event_names={e.id:e.name for e in db.query(Event).all()}; user_names={x.id:x.name for x in db.query(User).all()}
     q=db.query(InventoryTransaction,InventoryItem).join(InventoryItem,InventoryItem.id==InventoryTransaction.item_id).order_by(InventoryTransaction.happened_at.desc())
     for t,i in q.limit(10000).all():
-        if u.role not in GLOBAL and t.event_id and not db.query(EventPermissionGrant).filter_by(user_id=u.id,event_id=t.event_id).first(): continue
+        if not has_full_inventory_access(db,u) and t.event_id and not db.query(EventPermissionGrant).filter_by(user_id=u.id,event_id=t.event_id).first(): continue
         w.writerow([t.happened_at.isoformat() if t.happened_at else "",i.code,i.name,event_names.get(t.event_id,"") if t.event_id else "",t.action,t.quantity,i.unit,user_names.get(t.event_poc_id,"") if t.event_poc_id else "",t.condition or "",t.note or "",user_names.get(t.recorded_by_id,"") if t.recorded_by_id else ""])
     return Response(out.getvalue(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=inventory-movements.csv"})
 
+@router.get("/inventory/access/me")
+def my_inventory_access(db=Depends(get_db),u=Depends(current_user)):
+    return {"full_access": has_full_inventory_access(db,u), "can_manage_grants": u.role in GLOBAL}
+
+@router.get("/inventory/full-access-grants")
+def list_full_inventory_grants(db=Depends(get_db),u=Depends(current_user)):
+    require_core(u)
+    rows=db.query(InventoryFullAccessGrant,User).join(User,User.id==InventoryFullAccessGrant.user_id).order_by(User.name).all()
+    return [{**row(g), "user_name": person.name, "user_email": person.email, "user_role": person.role} for g,person in rows]
+
+class FullInventoryGrantIn(BaseModel):
+    user_id: str
+
+@router.post("/inventory/full-access-grants",status_code=201)
+def grant_full_inventory_access(b:FullInventoryGrantIn,db=Depends(get_db),u=Depends(current_user)):
+    require_core(u)
+    person=db.get(User,b.user_id)
+    if not person or not person.active: raise HTTPException(404,"Active user not found")
+    if person.role in GLOBAL: raise HTTPException(409,"This person already has full inventory access through their Core role")
+    g=InventoryFullAccessGrant(user_id=person.id,granted_by_id=u.id)
+    db.add(g); db.add(Audit(actor_id=u.id,action="inventory.full_access.grant",entity="inventory_full_access_grant",entity_id=g.id,after={"user_id":person.id},reason="Full inventory access granted"))
+    try: db.commit()
+    except Exception: db.rollback(); raise HTTPException(409,"Full inventory access is already granted to this user")
+    return {**row(g),"user_name":person.name,"user_email":person.email,"user_role":person.role}
+
+@router.delete("/inventory/full-access-grants/{grant_id}")
+def revoke_full_inventory_access(grant_id:str,db=Depends(get_db),u=Depends(current_user)):
+    require_core(u)
+    g=db.get(InventoryFullAccessGrant,grant_id)
+    if not g: raise HTTPException(404,"Inventory access grant not found")
+    db.add(Audit(actor_id=u.id,action="inventory.full_access.revoke",entity="inventory_full_access_grant",entity_id=g.id,before={"user_id":g.user_id},reason="Full inventory access revoked"))
+    db.delete(g); db.commit()
+    return {"revoked":True}
+
 @router.post("/inventory/grants",status_code=201)
 def grant(b:GrantIn,db=Depends(get_db),u=Depends(current_user)):
-    require_core(u)
+    require_inventory_admin(db,u)
     if not db.get(User,b.user_id) or not db.get(Event,b.event_id): raise HTTPException(404,"User or event not found")
     g=EventPermissionGrant(**b.model_dump(),granted_by_id=u.id); db.add(g)
     try: db.commit()
@@ -170,7 +260,7 @@ class TransferIn(BaseModel):
 def transfer(b:TransferIn,db=Depends(get_db),u=Depends(current_user)):
     if b.from_event_id==b.to_event_id: raise HTTPException(422,"Choose two different events")
     scoped(db,u,b.from_event_id); scoped(db,u,b.to_event_id)
-    if u.role not in GLOBAL:
+    if not has_full_inventory_access(db,u):
         for eid in (b.from_event_id,b.to_event_id):
             if not db.query(EventPermissionGrant).filter_by(user_id=u.id,event_id=eid,permission="inventory.issue").first():
                 raise HTTPException(403,"Transfer requires issue permission for both events")
@@ -191,7 +281,7 @@ def transfer(b:TransferIn,db=Depends(get_db),u=Depends(current_user)):
 def transact(b:TxIn,db=Depends(get_db),u=Depends(current_user)):
     scoped(db,u,b.event_id); item=db.get(InventoryItem,b.item_id)
     if not item or not item.active: raise HTTPException(404,"Inventory item not found")
-    if b.action in ("ISSUE","CONSUME","DAMAGE") and u.role not in GLOBAL:
+    if b.action in ("ISSUE","CONSUME","DAMAGE") and not has_full_inventory_access(db,u):
         if not db.query(EventPermissionGrant).filter_by(user_id=u.id,event_id=b.event_id,permission="inventory.issue").first(): raise HTTPException(403,"Issue permission required")
     signed=db.query(func.coalesce(func.sum(InventoryTransaction.quantity * case((InventoryTransaction.action.in_(("ISSUE","CONSUME","DAMAGE")), -1), else_=1)),0)).filter_by(item_id=item.id).scalar()
     available=item.total_quantity+int(signed or 0)
