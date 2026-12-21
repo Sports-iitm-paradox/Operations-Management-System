@@ -13,7 +13,7 @@ type DispatchRequest = {
 const STATUSES = ["ALL", "REPORTED", "ACKNOWLEDGED", "ASSIGNED", "ACCEPTED", "IN_PROGRESS", "BLOCKED", "ESCALATED", "RESOLVED", "VERIFIED"];
 const PRIORITIES = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
 const statusLabel = (s: string) => s.replaceAll("_", " ");
-const dateLabel = (v?: string) => v ? new Date(v).toLocaleString() : "Not set";
+const dateLabel = (v?: string | null) => v ? new Date(v).toLocaleString() : "Not set";
 const mins = (n?: number) => n == null ? "—" : n < 60 ? `${n}m` : `${Math.floor(n / 60)}h ${n % 60}m`;
 
 export default function Dispatch() {
