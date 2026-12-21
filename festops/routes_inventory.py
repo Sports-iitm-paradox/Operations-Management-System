@@ -8,6 +8,7 @@ from .models import Audit, Event, User
 from .models_ext import InventoryItem, InventoryTransaction, EventPermissionGrant, InventoryFullAccessGrant, InventoryAsset, InventoryAssetPhoto
 from .security import current_user, get_db, GLOBAL
 from .services import row
+from . import exporting as ex
 
 router = APIRouter(prefix="/api/v1")
 
@@ -171,39 +172,46 @@ def get_asset_photo(photo_id:str,db=Depends(get_db),u=Depends(current_user)):
 
 
 @router.get("/inventory/export/catalogue")
-def export_catalogue(db=Depends(get_db),u=Depends(current_user)):
-    import csv, io
-    if not has_full_inventory_access(db,u) and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first(): raise HTTPException(403,"Inventory access not granted")
-    out=io.StringIO(); w=csv.writer(out)
-    w.writerow(["Item code","Item","Category","Unit","Tracking mode","Total quantity","Available quantity","Active"])
+def export_catalogue(format:Literal["csv","xlsx"]="csv",db=Depends(get_db),u=Depends(current_user)):
+    if not has_full_inventory_access(db,u) and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first():
+        raise HTTPException(403,"Inventory access not granted")
+    head=["Item code","Item","Category","Unit","Tracking mode","Total quantity","Available quantity","Active"]
+    rows=[]
     for x in db.query(InventoryItem).order_by(InventoryItem.category,InventoryItem.name).all():
         signed=db.query(func.coalesce(func.sum(InventoryTransaction.quantity * case((InventoryTransaction.action.in_(("ISSUE","CONSUME","DAMAGE")), -1), else_=1)),0)).filter_by(item_id=x.id).scalar()
-        w.writerow([x.code,x.name,x.category,x.unit,x.tracking_mode,x.total_quantity,max(0,x.total_quantity+int(signed or 0)),x.active])
-    return Response(out.getvalue(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=inventory-catalogue.csv"})
+        rows.append([x.code,x.name,x.category,x.unit,x.tracking_mode,x.total_quantity,max(0,x.total_quantity+int(signed or 0)),x.active])
+    db.add(Audit(actor_id=u.id,action="inventory.export.catalogue",entity="inventory_item",reason=f"Downloaded catalogue as {format}")); db.commit()
+    return ex.build("inventory-catalogue",format,head,rows)
 
 @router.get("/inventory/export/assets")
-def export_assets(db=Depends(get_db),u=Depends(current_user)):
-    import csv, io
+def export_assets(format:Literal["csv","xlsx"]="csv",db=Depends(get_db),u=Depends(current_user)):
     require_inventory_admin(db,u)
-    out=io.StringIO(); w=csv.writer(out)
-    w.writerow(["Item code","Item","Category","Serial number","Condition","Notes","Photo count","Created at"])
+    head=["Item code","Item","Category","Serial number","Condition","Notes","Photo count","Created at"]
+    rows=[]
     q=db.query(InventoryAsset,InventoryItem).join(InventoryItem,InventoryItem.id==InventoryAsset.item_id).order_by(InventoryItem.name,InventoryAsset.serial_number)
     for a,i in q.all():
         count=db.query(func.count(InventoryAssetPhoto.id)).filter_by(asset_id=a.id).scalar()
-        w.writerow([i.code,i.name,i.category,a.serial_number,a.condition,a.notes or "",count,a.created_at.isoformat() if a.created_at else ""])
-    return Response(out.getvalue(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=inventory-assets.csv"})
+        rows.append([i.code,i.name,i.category,a.serial_number,a.condition,a.notes or "",count,a.created_at.isoformat() if a.created_at else ""])
+    db.add(Audit(actor_id=u.id,action="inventory.export.assets",entity="inventory_asset",reason=f"Downloaded serialized assets as {format}")); db.commit()
+    return ex.build("inventory-assets",format,head,rows)
 
 @router.get("/inventory/export/movements")
-def export_movements(format:Literal["csv"]="csv",db=Depends(get_db),u=Depends(current_user)):
-    import csv, io
-    if not has_full_inventory_access(db,u) and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first(): raise HTTPException(403,"Inventory access not granted")
-    out=io.StringIO(); w=csv.writer(out); w.writerow(["Timestamp","Item code","Item","Event","Action","Quantity","Unit","Event POC","Condition","Note","Recorded by"])
+def export_movements(format:Literal["csv","xlsx"]="csv",event_id:str|None=None,db=Depends(get_db),u=Depends(current_user)):
+    if not has_full_inventory_access(db,u) and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first():
+        raise HTTPException(403,"Inventory access not granted")
+    head=["Timestamp","Item code","Item","Event","Action","Quantity","Unit","Event POC","Condition","Note","Recorded by"]
+    rows=[]
     event_names={e.id:e.name for e in db.query(Event).all()}; user_names={x.id:x.name for x in db.query(User).all()}
     q=db.query(InventoryTransaction,InventoryItem).join(InventoryItem,InventoryItem.id==InventoryTransaction.item_id).order_by(InventoryTransaction.happened_at.desc())
+    if event_id:
+        if not has_full_inventory_access(db,u) and not db.query(EventPermissionGrant).filter_by(user_id=u.id,event_id=event_id).first():
+            raise HTTPException(404,"Event not found")
+        q=q.filter(InventoryTransaction.event_id==event_id)
     for t,i in q.limit(10000).all():
         if not has_full_inventory_access(db,u) and t.event_id and not db.query(EventPermissionGrant).filter_by(user_id=u.id,event_id=t.event_id).first(): continue
-        w.writerow([t.happened_at.isoformat() if t.happened_at else "",i.code,i.name,event_names.get(t.event_id,"") if t.event_id else "",t.action,t.quantity,i.unit,user_names.get(t.event_poc_id,"") if t.event_poc_id else "",t.condition or "",t.note or "",user_names.get(t.recorded_by_id,"") if t.recorded_by_id else ""])
-    return Response(out.getvalue(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=inventory-movements.csv"})
+        rows.append([t.happened_at.isoformat() if t.happened_at else "",i.code,i.name,event_names.get(t.event_id,"") if t.event_id else "",t.action,t.quantity,i.unit,user_names.get(t.event_poc_id,"") if t.event_poc_id else "",t.condition or "",t.note or "",user_names.get(t.recorded_by_id,"") if t.recorded_by_id else ""])
+    db.add(Audit(actor_id=u.id,action="inventory.export.movements",entity="inventory_transaction",reason=f"Downloaded movements as {format}")); db.commit()
+    return ex.build("inventory-movements",format,head,rows)
 
 @router.get("/inventory/access/me")
 def my_inventory_access(db=Depends(get_db),u=Depends(current_user)):

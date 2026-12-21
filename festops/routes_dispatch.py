@@ -9,6 +9,7 @@ from sqlalchemy.orm import Mapped
 from .models import Base, PK, FK, S, D, now, Event, User, Audit, Notification
 from .models_ext import EventAssignment, EventPermissionGrant
 from .security import current_user, get_db, GLOBAL
+from . import exporting as ex
 
 router = APIRouter(prefix="/api/v1")
 
@@ -316,3 +317,66 @@ def perform_action(
         ))
     db.commit()
     return pack(item)
+
+
+@router.get("/dispatch/export/requests")
+def export_dispatch_requests(
+    format: Literal["csv", "xlsx"] = "csv", event_id: str | None = None,
+    db=Depends(get_db), user=Depends(current_user)
+):
+    run_sla_sweep(db)
+    query = db.query(Dispatch).order_by(Dispatch.created_at.desc())
+    if event_id:
+        allowed(db, user, event_id)
+        query = query.filter(Dispatch.event_id == event_id)
+    elif user.role not in GLOBAL:
+        visible = {x.event_id for x in db.query(EventAssignment).filter_by(user_id=user.id).all()}
+        visible |= {x.event_id for x in db.query(EventPermissionGrant).filter_by(user_id=user.id).all()}
+        query = query.filter((Dispatch.created_by == user.id) | (Dispatch.assigned_to == user.id) | Dispatch.event_id.in_(visible))
+    head = ["Request ID", "Event ID", "Venue", "Title", "Description", "Category", "Priority", "Status",
+            "Created by", "Assigned to", "Acknowledged by", "Created at", "Updated at", "Due at",
+            "Overdue", "Age minutes", "Resolution"]
+    user_names = {x.id: x.name for x in db.query(User).all()}
+    rows = []
+    for item in query.limit(10000).all():
+        packed = pack(item)
+        rows.append([item.id, item.event_id, item.venue, item.title, item.description, item.category,
+                     item.priority, item.status, user_names.get(item.created_by, item.created_by),
+                     user_names.get(item.assigned_to, "") if item.assigned_to else "",
+                     user_names.get(item.acknowledged_by, "") if item.acknowledged_by else "",
+                     item.created_at.isoformat() if item.created_at else "",
+                     item.updated_at.isoformat() if item.updated_at else "",
+                     item.due_at.isoformat() if item.due_at else "", packed["overdue"],
+                     packed["age_minutes"], item.resolution or ""])
+    db.add(Audit(actor_id=user.id, action="dispatch.export.requests", entity="dispatch_request",
+                 reason=f"Downloaded dispatch request register as {format}"))
+    db.commit()
+    return ex.build("dispatch-requests", format, head, rows)
+
+
+@router.get("/dispatch/export/activity")
+def export_dispatch_activity(
+    format: Literal["csv", "xlsx"] = "csv", event_id: str | None = None,
+    db=Depends(get_db), user=Depends(current_user)
+):
+    query = db.query(DispatchUpdate).order_by(DispatchUpdate.created_at.desc())
+    head = ["Timestamp", "Request ID", "Event ID", "Venue", "Request", "Action", "Actor", "Update"]
+    user_names = {x.id: x.name for x in db.query(User).all()}
+    rows = []
+    for update in query.limit(20000).all():
+        item = db.get(Dispatch, update.request_id)
+        if not item:
+            continue
+        if event_id and item.event_id != event_id:
+            continue
+        if event_id:
+            allowed(db, user, event_id)
+        elif not can_access_event(db, user, item.event_id):
+            continue
+        rows.append([update.created_at.isoformat() if update.created_at else "", item.id,
+                     item.event_id, item.venue, item.title, update.action,
+                     user_names.get(update.actor_id, update.actor_id), update.message])
+    db.add(Audit(actor_id=user.id, action="dispatch.export.activity", entity="dispatch_update",
+                 reason=f"Downloaded dispatch activity as {format}"))
+    db.commit()
+    return ex.build("dispatch-activity", format, head, rows)

@@ -31,7 +31,7 @@ export default function Dispatch() {
   const [status, setStatus] = useState("ALL");
   const [priorityFilter, setPriorityFilter] = useState("ALL");
   const [eventFilter, setEventFilter] = useState("ALL");
-  const [showClosed, setShowClosed] = useState(false);
+  const [view, setView] = useState<"active" | "resolved">("active");
   const [assignees, setAssignees] = useState<Record<string, string>>({});
   const [messages, setMessages] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -39,7 +39,6 @@ export default function Dispatch() {
   const events = useQuery({ queryKey: ["events"], queryFn: () => api<any[]>("/events") });
   const users = useQuery({ queryKey: ["users-all"], queryFn: () => api<any[]>("/users?limit=200"), retry: false });
   const queue = useQuery({ queryKey: ["dispatch"], queryFn: () => api<DispatchRequest[]>("/dispatch/requests"), ...LIVE });
-  const feed = useQuery({ queryKey: ["dispatch-feed"], queryFn: () => api<any[]>("/dispatch/feed"), ...LIVE });
   const timeline = useQuery({
     queryKey: ["dispatch-updates", expanded],
     queryFn: () => api<any[]>(`/dispatch/requests/${expanded}/updates`),
@@ -55,7 +54,6 @@ export default function Dispatch() {
     onSuccess: () => {
       setTitle(""); setDesc(""); setVenue("");
       qc.invalidateQueries({ queryKey: ["dispatch"] });
-      qc.invalidateQueries({ queryKey: ["dispatch-feed"] });
     },
   });
   const act = useMutation({
@@ -64,7 +62,6 @@ export default function Dispatch() {
     onSuccess: (_data, vars) => {
       setMessages(old => ({ ...old, [vars.id]: "" }));
       qc.invalidateQueries({ queryKey: ["dispatch"] });
-      qc.invalidateQueries({ queryKey: ["dispatch-feed"] });
       qc.invalidateQueries({ queryKey: ["dispatch-updates", vars.id] });
     },
   });
@@ -77,8 +74,8 @@ export default function Dispatch() {
       && (status === "ALL" || r.status === status)
       && (priorityFilter === "ALL" || r.priority === priorityFilter)
       && (eventFilter === "ALL" || r.event_id === eventFilter)
-      && (showClosed || !["RESOLVED", "VERIFIED"].includes(r.status));
-  }), [queue.data, search, status, priorityFilter, eventFilter, showClosed, eventNames]);
+      && (view === "resolved" ? ["RESOLVED", "VERIFIED"].includes(r.status) : !["RESOLVED", "VERIFIED"].includes(r.status));
+  }), [queue.data, search, status, priorityFilter, eventFilter, view, eventNames]);
 
   const open = (queue.data || []).filter(r => !["RESOLVED", "VERIFIED"].includes(r.status));
   const overdue = open.filter(r => r.overdue).length;
@@ -102,8 +99,8 @@ export default function Dispatch() {
     <header className="page-head">
       <div>
         <p className="eyebrow">OPERATIONS · CONTROL ROOM</p>
-        <h1>Venue dispatch</h1>
-        <p className="mu">A single queue for venue requests, response ownership, deadlines and resolution verification.</p>
+        <h1>Operations Control</h1>
+        <p className="mu">Coordinate venue requests, response ownership, deadlines and verified resolutions from one workspace.</p>
       </div>
     </header>
 
@@ -132,7 +129,11 @@ export default function Dispatch() {
     </section>
 
     <section>
-      <div className="section-head"><div><h2>Dispatch queue</h2><p className="mu small">Filter, assign and progress requests. Open a request to inspect its complete timeline.</p></div><span>{rows.length} shown · live refresh</span></div>
+      <div className="section-head"><div><h2>{view === "active" ? "Active operations" : "Resolved request history"}</h2><p className="mu small">{view === "active" ? "Requests that still need action or follow-up." : "Completed requests, with their resolution and chronological activity available on demand."}</p></div><span>{rows.length} shown · live refresh</span></div>
+      <div className="btns" style={{ marginBottom: 12 }}>
+        <button className={view === "active" ? "btn" : "ghost"} onClick={() => { setView("active"); setStatus("ALL"); }}>Active requests ({open.length})</button>
+        <button className={view === "resolved" ? "btn" : "ghost"} onClick={() => { setView("resolved"); setStatus("ALL"); }}>Resolved history ({(queue.data || []).filter(r => ["RESOLVED","VERIFIED"].includes(r.status)).length})</button>
+      </div>
       <div className="panel" style={{ padding: 16, marginBottom: 14 }}>
         <div className="form-grid">
           <Field l="Search"><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search title, venue, event or details…" /></Field>
@@ -140,7 +141,6 @@ export default function Dispatch() {
           <Field l="Priority"><select value={priorityFilter} onChange={e => setPriorityFilter(e.target.value)}><option value="ALL">All priorities</option>{PRIORITIES.map(p => <option key={p}>{p}</option>)}</select></Field>
           <Field l="Event"><select value={eventFilter} onChange={e => setEventFilter(e.target.value)}><option value="ALL">All events</option>{(events.data || []).map((e: any) => <option key={e.id} value={e.id}>{e.name || e.code}</option>)}</select></Field>
         </div>
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 10 }}><input type="checkbox" checked={showClosed} onChange={e => setShowClosed(e.target.checked)} /> Include resolved and verified requests</label>
       </div>
       {queue.isLoading ? <div className="panel">Loading dispatch queue…</div> : queue.isError ? <Err e={queue.error} /> : !rows.length ? <Empty t="No dispatch requests match these filters." /> :
         <div className="stack">{rows.map(r => {
@@ -185,24 +185,17 @@ export default function Dispatch() {
               {r.status === "VERIFIED" && <Chip v="CLOSED" />}
             </div>
             {expandedNow && <div className="panel" style={{ padding: 14, marginTop: 12 }}>
-              <h3>Request timeline</h3>
+              <div className="row-between"><h3>Request timeline</h3><span className="mu small">{timeline.data?.length || 0} recorded steps</span></div>
               {timeline.isLoading ? "Loading activity…" : timeline.isError ? <Err e={timeline.error} /> : !timeline.data?.length ? <Empty t="No activity recorded yet." /> :
-                <div className="stack">{timeline.data.map((u: any) => <div key={u.id} style={{ padding: "10px 0", borderBottom: "1px solid var(--border, #e5e7eb)" }}><b>{statusLabel(u.action)}</b><span className="mu small"> · {dateLabel(u.created_at)}</span><p style={{ margin: "4px 0 0" }}>{u.message}</p></div>)}</div>}
+                <ol style={{ listStyle: "none", padding: 0, margin: 0 }}>{timeline.data.map((u: any, index: number) => <li key={u.id} style={{ display: "grid", gridTemplateColumns: "28px minmax(0,1fr)", gap: 10, padding: "10px 0" }}>
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}><span style={{ width: 24, height: 24, borderRadius: 99, display: "grid", placeItems: "center", background: "var(--surface-secondary, #eef2f7)", fontSize: 12 }}>{index + 1}</span>{index < (timeline.data?.length || 0)-1 && <span style={{ width: 1, flex: 1, minHeight: 18, background: "var(--border, #d7dce2)" }} />}</div>
+                  <div><b>{statusLabel(u.action)}</b><div className="mu small">{dateLabel(u.created_at)}</div><p style={{ margin: "4px 0 0" }}>{u.message}</p></div>
+                </li>)}</ol>}
             </div>}
             <Err e={act.error} />
           </article>;
         })}</div>}
     </section>
 
-    <section style={{ marginTop: 26 }}>
-      <div className="section-head"><div><h2>Control-room activity</h2><p className="mu small">Latest updates across the events you can access.</p></div><span>{feed.data?.length || 0} updates</span></div>
-      {feed.isError ? <Err e={feed.error} /> : <div className="panel" style={{ padding: 16 }}>
-        {(feed.data || []).slice(0, 20).map((f: any) => <div key={f.id} style={{ padding: "10px 0", borderBottom: "1px solid var(--border, #e5e7eb)" }}>
-          <div className="row-between"><b>{statusLabel(f.action)} · {f.title}</b><span className="mu small">{dateLabel(f.created_at)}</span></div>
-          <p className="mu small">{eventNames.get(f.event_id) || f.event_id} · {f.venue}</p><p>{f.message}</p>
-        </div>)}
-        {!feed.data?.length && <Empty t="No dispatch activity yet." />}
-      </div>}
-    </section>
   </main>;
 }
