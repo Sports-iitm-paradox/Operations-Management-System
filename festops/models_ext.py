@@ -8,7 +8,7 @@ the identical engine, session, and column-helper conventions as the rest
 of the schema (PK/FK/S/D helpers, now()/uid() defaults).
 """
 import datetime as dt
-from sqlalchemy import Boolean, CheckConstraint, Index, Integer, JSON, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Index, Integer, JSON, LargeBinary, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .models import Base, D, FK, PK, S, now
@@ -250,3 +250,26 @@ class EventPermissionGrant(Base):
     granted_by_id: Mapped[str] = FK("users.id")
     created_at = D(default=now)
     __table_args__ = (UniqueConstraint("user_id", "event_id", "permission", name="uq_event_permission_grant"),)
+
+
+class InventoryAsset(Base):
+    __tablename__ = "inventory_assets"
+    id: Mapped[str] = PK()
+    item_id: Mapped[str] = FK("inventory_items.id", index=True)
+    serial_number: Mapped[str] = S(120)
+    condition: Mapped[str] = S(30, default="GOOD")
+    notes: Mapped[str | None] = S(nullable=True)
+    created_at = D(default=now)
+    __table_args__ = (UniqueConstraint("item_id", "serial_number", name="uq_inventory_asset_serial"),
+                      CheckConstraint("condition in ('GOOD','DAMAGED','MISSING','UNDER_REPAIR')", name="ck_inventory_asset_condition"))
+
+class InventoryAssetPhoto(Base):
+    __tablename__ = "inventory_asset_photos"
+    id: Mapped[str] = PK()
+    asset_id: Mapped[str] = FK("inventory_assets.id", index=True)
+    uploader_id: Mapped[str | None] = FK("users.id", nullable=True)
+    filename: Mapped[str] = S(200)
+    content_type: Mapped[str] = S(60)
+    size: Mapped[int] = mapped_column(Integer)
+    created_at = D(default=now)
+    data = mapped_column(LargeBinary, deferred=True)

@@ -377,6 +377,7 @@ export default function Calendar() {
   const [openId, setOpenId] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<"week" | "month">("week");
+  const [showAllUpcoming, setShowAllUpcoming] = useState(false);
 
   // Week calculation (Monday through Sunday)
 
@@ -553,27 +554,18 @@ export default function Calendar() {
 
   const monthHeaderLabel = anchorDate.toLocaleString([], { month: "short", year: "numeric" }).toUpperCase();
 
-  // Upcoming sessions this week (sessions starting on or after tomorrow in the current week/month)
-
+  // Upcoming sessions from the selected date onward, ordered chronologically.
   const upcomingEvents = useMemo(() => {
-
-    const list: any[] = [];
-
-    (q.data || []).forEach((s) => {
-
-      const sKey = dayKey(new Date(s.starts_at));
-
-      if (sKey > sel && list.length < 5) {
-
-        list.push(s);
-
-      }
-
-    });
-
-    return list;
-
+    const now = new Date();
+    return (q.data || [])
+      .filter((s: any) => {
+        const start = new Date(s.starts_at);
+        const key = dayKey(start);
+        return key > sel || (key === sel && (sel !== dayKey(now) || start >= now));
+      })
+      .sort((a: any, b: any) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
   }, [q.data, sel]);
+  const visibleUpcomingEvents = showAllUpcoming ? upcomingEvents : upcomingEvents.slice(0, 5);
 
   return (
 
@@ -893,27 +885,23 @@ export default function Calendar() {
 
           <div className="section-header">
 
-            <h3>Upcoming this week</h3>
+            <h3>Upcoming sessions</h3>
 
-            <button
-
-              className="section-link"
-
-              onClick={() => shiftWeek(1)}
-
-              style={{ background: "none", border: 0, cursor: "pointer" }}
-
-            >
-
-              See all
-
-            </button>
+            {upcomingEvents.length > 5 && (
+              <button
+                className="section-link"
+                onClick={() => setShowAllUpcoming((v) => !v)}
+                style={{ background: "none", border: 0, cursor: "pointer" }}
+              >
+                {showAllUpcoming ? "Show fewer" : "See all"}
+              </button>
+            )}
 
           </div>
 
           <div className="upcoming-list">
 
-            {upcomingEvents.map((ev) => {
+            {visibleUpcomingEvents.map((ev) => {
               const dObj = new Date(ev.starts_at);
               return {
                 id: ev.id,

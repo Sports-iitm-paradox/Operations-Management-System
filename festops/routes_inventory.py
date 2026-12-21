@@ -1,11 +1,11 @@
 """Inventory catalogue and immutable custody transactions."""
 import datetime as dt
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, case
 from .models import Audit, Event, User
-from .models_ext import InventoryItem, InventoryTransaction, EventPermissionGrant
+from .models_ext import InventoryItem, InventoryTransaction, EventPermissionGrant, InventoryAsset, InventoryAssetPhoto
 from .security import current_user, get_db, GLOBAL
 from .services import row
 
@@ -40,6 +40,91 @@ def items(db=Depends(get_db),u=Depends(current_user)):
         signed=db.query(func.coalesce(func.sum(InventoryTransaction.quantity * case((InventoryTransaction.action.in_(("ISSUE","CONSUME","DAMAGE")), -1), else_=1)),0)).filter_by(item_id=x.id).scalar()
         out.append({**row(x),"available_quantity":max(0,x.total_quantity+int(signed or 0))})
     return out
+class ItemPatch(BaseModel):
+    code:str|None=Field(default=None,min_length=2,max_length=60); name:str|None=Field(default=None,min_length=2,max_length=200)
+    category:str|None=Field(default=None,min_length=2,max_length=80); unit:str|None=None; total_quantity:int|None=Field(default=None,ge=0)
+    tracking_mode:Literal["QUANTITY","SERIALIZED"]|None=None; notes:str|None=None
+
+@router.patch("/inventory/items/{item_id}")
+def update_item(item_id:str,b:ItemPatch,db=Depends(get_db),u=Depends(current_user)):
+    require_core(u); x=db.get(InventoryItem,item_id)
+    if not x or not x.active: raise HTTPException(404,"Inventory item not found")
+    changes=b.model_dump(exclude_unset=True)
+    if "total_quantity" in changes and changes["total_quantity"] is not None:
+        signed=db.query(func.coalesce(func.sum(InventoryTransaction.quantity * case((InventoryTransaction.action.in_(("ISSUE","CONSUME","DAMAGE")), -1), else_=1)),0)).filter_by(item_id=x.id).scalar()
+        if changes["total_quantity"] + int(signed or 0) < 0: raise HTTPException(409,"New total cannot be lower than stock already issued or consumed")
+    for k,v in changes.items(): setattr(x,k,v)
+    db.add(Audit(actor_id=u.id,action="inventory.item.update",entity="inventory_item",entity_id=x.id,after=changes,reason="Catalogue item updated"))
+    try: db.commit()
+    except Exception: db.rollback(); raise HTTPException(409,"Item code already exists or values conflict")
+    return row(x)
+
+@router.delete("/inventory/items/{item_id}")
+def deactivate_item(item_id:str,db=Depends(get_db),u=Depends(current_user)):
+    require_core(u); x=db.get(InventoryItem,item_id)
+    if not x or not x.active: raise HTTPException(404,"Inventory item not found")
+    issued=db.query(func.coalesce(func.sum(InventoryTransaction.quantity),0)).filter_by(item_id=x.id,action="ISSUE").scalar() or 0
+    returned=db.query(func.coalesce(func.sum(InventoryTransaction.quantity),0)).filter_by(item_id=x.id,action="RETURN").scalar() or 0
+    if int(issued)-int(returned) > 0: raise HTTPException(409,"Cannot archive item while units are still checked out to events")
+    x.active=False; db.add(Audit(actor_id=u.id,action="inventory.item.archive",entity="inventory_item",entity_id=x.id,reason="Catalogue item archived")); db.commit(); return {"archived":True}
+
+class AssetIn(BaseModel):
+    item_id:str; serial_number:str=Field(min_length=1,max_length=120); condition:Literal["GOOD","DAMAGED","MISSING","UNDER_REPAIR"]="GOOD"; notes:str|None=None
+
+@router.get("/inventory/assets")
+def assets(item_id:str|None=None,db=Depends(get_db),u=Depends(current_user)):
+    require_core(u)
+    q=db.query(InventoryAsset).order_by(InventoryAsset.serial_number)
+    if item_id: q=q.filter_by(item_id=item_id)
+    return [row(a) for a in q.limit(1000).all()]
+
+@router.post("/inventory/assets",status_code=201)
+def create_asset(b:AssetIn,db=Depends(get_db),u=Depends(current_user)):
+    require_core(u); item=db.get(InventoryItem,b.item_id)
+    if not item or not item.active: raise HTTPException(404,"Inventory item not found")
+    if item.tracking_mode!="SERIALIZED": raise HTTPException(422,"Switch this catalogue item to Serialized tracking first")
+    a=InventoryAsset(**b.model_dump()); db.add(a)
+    try: db.commit()
+    except Exception: db.rollback(); raise HTTPException(409,"That serial number already exists for this item")
+    return row(a)
+
+@router.get("/inventory/assets/{asset_id}/photos")
+def asset_photos(asset_id:str,db=Depends(get_db),u=Depends(current_user)):
+    require_core(u)
+    if not db.get(InventoryAsset,asset_id): raise HTTPException(404,"Asset not found")
+    return [row(p) for p in db.query(InventoryAssetPhoto).filter_by(asset_id=asset_id).order_by(InventoryAssetPhoto.created_at)]
+
+@router.post("/inventory/assets/{asset_id}/photos",status_code=201)
+async def add_asset_photo(asset_id:str,request:Request,filename:str="photo.jpg",db=Depends(get_db),u=Depends(current_user)):
+    asset=db.get(InventoryAsset,asset_id)
+    if not asset: raise HTTPException(404,"Asset not found")
+    if u.role not in GLOBAL: raise HTTPException(403,"Core or Deputy Core access required")
+    data=await request.body()
+    if not data or len(data)>3*1024*1024: raise HTTPException(413,"Photo must be between 1 byte and 3 MB")
+    kind="image/jpeg" if data[:3]==b"\xff\xd8\xff" else "image/png" if data[:8]==b"\x89PNG\r\n\x1a\n" else "image/webp" if data[:4]==b"RIFF" and data[8:12]==b"WEBP" else None
+    if not kind: raise HTTPException(415,"Only JPEG, PNG and WebP photos are accepted")
+    if db.query(InventoryAssetPhoto).filter_by(asset_id=asset_id).count()>=20: raise HTTPException(409,"Photo limit reached for this serial number")
+    photo=InventoryAssetPhoto(asset_id=asset_id,uploader_id=u.id,filename=filename[:180],content_type=kind,size=len(data),data=data); db.add(photo); db.commit(); return row(photo)
+
+@router.get("/inventory/asset-photos/{photo_id}")
+def get_asset_photo(photo_id:str,db=Depends(get_db),u=Depends(current_user)):
+    require_core(u)
+    photo=db.get(InventoryAssetPhoto,photo_id)
+    if not photo: raise HTTPException(404,"Photo not found")
+    return Response(photo.data,media_type=photo.content_type,headers={"Content-Disposition":f'inline; filename="{photo.filename}"',"Cache-Control":"private, max-age=3600"})
+
+@router.get("/inventory/export/movements")
+def export_movements(format:Literal["csv"]="csv",db=Depends(get_db),u=Depends(current_user)):
+    import csv, io
+    if u.role not in GLOBAL and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first(): raise HTTPException(403,"Inventory access not granted")
+    out=io.StringIO(); w=csv.writer(out); w.writerow(["Timestamp","Item code","Item","Event","Action","Quantity","Unit","Event POC","Condition","Note","Recorded by"])
+    event_names={e.id:e.name for e in db.query(Event).all()}; user_names={x.id:x.name for x in db.query(User).all()}
+    q=db.query(InventoryTransaction,InventoryItem).join(InventoryItem,InventoryItem.id==InventoryTransaction.item_id).order_by(InventoryTransaction.happened_at.desc())
+    for t,i in q.limit(10000).all():
+        if u.role not in GLOBAL and t.event_id and not db.query(EventPermissionGrant).filter_by(user_id=u.id,event_id=t.event_id).first(): continue
+        w.writerow([t.happened_at.isoformat() if t.happened_at else "",i.code,i.name,event_names.get(t.event_id,"") if t.event_id else "",t.action,t.quantity,i.unit,user_names.get(t.event_poc_id,"") if t.event_poc_id else "",t.condition or "",t.note or "",user_names.get(t.recorded_by_id,"") if t.recorded_by_id else ""])
+    return Response(out.getvalue(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=inventory-movements.csv"})
+
 @router.post("/inventory/grants",status_code=201)
 def grant(b:GrantIn,db=Depends(get_db),u=Depends(current_user)):
     require_core(u)
