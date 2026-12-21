@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, openFile, prepareFile, sendFile } from "../api";
+import { api, openFile, fetchBlob, prepareFile, sendFile } from "../api";
 import { LIVE } from "../me";
 import { Chip, Empty, Err, Field, Icon, Sheet, fmtDT, label } from "../ui";
 
@@ -21,6 +21,15 @@ function Detail({ i, onClose }: { i: any; onClose: () => void }) {
   const qc = useQueryClient();
   const [note, setNote] = useState("");
   const [owner, setOwner] = useState("");
+  const [imageViewer, setImageViewer] = useState<{url:string;name:string}|null>(null);
+  useEffect(()=>{if(!imageViewer)return;const onKey=(e:KeyboardEvent)=>{if(e.key==="Escape"){URL.revokeObjectURL(imageViewer.url);setImageViewer(null)}};window.addEventListener("keydown",onKey);return()=>window.removeEventListener("keydown",onKey)},[imageViewer]);
+  const openAttachment = async (a:any) => {
+    const isImage = (a.content_type||"").startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(a.filename||"");
+    if(!isImage){openFile(`/attachments/${a.id}`);return;}
+    const blob=await fetchBlob(`/attachments/${a.id}`);
+    const url=URL.createObjectURL(blob);
+    setImageViewer(old=>{if(old?.url)URL.revokeObjectURL(old.url);return {url,name:a.filename}});
+  };
   const hist = useQuery({
     queryKey: ["hist", i.id, i.status],
     queryFn: () => api<any[]>(`/issues/${i.id}/history`),
@@ -72,7 +81,7 @@ function Detail({ i, onClose }: { i: any; onClose: () => void }) {
         <button
           key={a.id}
           className="ghost att"
-          onClick={() => openFile(`/attachments/${a.id}`)}
+          onClick={() => void openAttachment(a)}
         >
           <Icon n="file" s={16} />
           <span>
@@ -95,6 +104,12 @@ function Detail({ i, onClose }: { i: any; onClose: () => void }) {
         />
       </label>
       <Err e={up.error} />
+      {imageViewer&&<div role="dialog" aria-modal="true" aria-label="Issue attachment preview" onClick={()=>{URL.revokeObjectURL(imageViewer.url);setImageViewer(null)}} style={{position:"fixed",inset:0,zIndex:1200,background:"rgba(8,12,20,.88)",display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
+        <div onClick={e=>e.stopPropagation()} style={{position:"relative",background:"var(--surface, #fff)",color:"var(--text, #111)",borderRadius:16,padding:16,maxWidth:"min(100%,1000px)",maxHeight:"90vh",width:"100%",display:"flex",flexDirection:"column",gap:12}}>
+          <div className="row-between"><b>{imageViewer.name}</b><button className="ghost" aria-label="Close image viewer" onClick={()=>{URL.revokeObjectURL(imageViewer.url);setImageViewer(null)}}>✕</button></div>
+          <img src={imageViewer.url} alt={imageViewer.name} style={{maxWidth:"100%",maxHeight:"75vh",objectFit:"contain",margin:"0 auto"}}/>
+        </div>
+      </div>}
 
       {users.data && ["REPORTED", "TRIAGED", "REOPENED"].includes(i.status) && (
         <div className="panel">

@@ -76,7 +76,7 @@ def assets(item_id:str|None=None,db=Depends(get_db),u=Depends(current_user)):
     require_core(u)
     q=db.query(InventoryAsset).order_by(InventoryAsset.serial_number)
     if item_id: q=q.filter_by(item_id=item_id)
-    return [row(a) for a in q.limit(1000).all()]
+    return [{**row(a), "photo_count": db.query(func.count(InventoryAssetPhoto.id)).filter_by(asset_id=a.id).scalar()} for a in q.limit(1000).all()]
 
 @router.post("/inventory/assets",status_code=201)
 def create_asset(b:AssetIn,db=Depends(get_db),u=Depends(current_user)):
@@ -112,6 +112,30 @@ def get_asset_photo(photo_id:str,db=Depends(get_db),u=Depends(current_user)):
     photo=db.get(InventoryAssetPhoto,photo_id)
     if not photo: raise HTTPException(404,"Photo not found")
     return Response(photo.data,media_type=photo.content_type,headers={"Content-Disposition":f'inline; filename="{photo.filename}"',"Cache-Control":"private, max-age=3600"})
+
+
+@router.get("/inventory/export/catalogue")
+def export_catalogue(db=Depends(get_db),u=Depends(current_user)):
+    import csv, io
+    if u.role not in GLOBAL and not db.query(EventPermissionGrant).filter_by(user_id=u.id).first(): raise HTTPException(403,"Inventory access not granted")
+    out=io.StringIO(); w=csv.writer(out)
+    w.writerow(["Item code","Item","Category","Unit","Tracking mode","Total quantity","Available quantity","Active"])
+    for x in db.query(InventoryItem).order_by(InventoryItem.category,InventoryItem.name).all():
+        signed=db.query(func.coalesce(func.sum(InventoryTransaction.quantity * case((InventoryTransaction.action.in_(("ISSUE","CONSUME","DAMAGE")), -1), else_=1)),0)).filter_by(item_id=x.id).scalar()
+        w.writerow([x.code,x.name,x.category,x.unit,x.tracking_mode,x.total_quantity,max(0,x.total_quantity+int(signed or 0)),x.active])
+    return Response(out.getvalue(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=inventory-catalogue.csv"})
+
+@router.get("/inventory/export/assets")
+def export_assets(db=Depends(get_db),u=Depends(current_user)):
+    import csv, io
+    require_core(u)
+    out=io.StringIO(); w=csv.writer(out)
+    w.writerow(["Item code","Item","Category","Serial number","Condition","Notes","Photo count","Created at"])
+    q=db.query(InventoryAsset,InventoryItem).join(InventoryItem,InventoryItem.id==InventoryAsset.item_id).order_by(InventoryItem.name,InventoryAsset.serial_number)
+    for a,i in q.all():
+        count=db.query(func.count(InventoryAssetPhoto.id)).filter_by(asset_id=a.id).scalar()
+        w.writerow([i.code,i.name,i.category,a.serial_number,a.condition,a.notes or "",count,a.created_at.isoformat() if a.created_at else ""])
+    return Response(out.getvalue(),media_type="text/csv; charset=utf-8",headers={"Content-Disposition":"attachment; filename=inventory-assets.csv"})
 
 @router.get("/inventory/export/movements")
 def export_movements(format:Literal["csv"]="csv",db=Depends(get_db),u=Depends(current_user)):

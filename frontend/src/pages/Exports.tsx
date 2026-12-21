@@ -95,6 +95,38 @@ export default function Exports() {
         ))}
       </div>
 
+      <div className="card" style={{ padding: "18px", marginTop: 12 }}>
+        <b style={{ fontSize: 16 }}>Inventory catalogue</b>
+        <p className="mu" style={{ fontSize: 13, margin: "4px 0 14px" }}>
+          Export inventory item codes, categories, tracking modes, stock totals and available quantities.
+        </p>
+        <button className="btn" disabled={!!busy} onClick={async () => { setErr(null); setBusy("inventorycatalogue"); try { await download("/inventory/export/catalogue", "inventory-catalogue.csv"); } catch (e) { setErr(e); } finally { setBusy(""); } }}>
+          {busy === "inventorycatalogue" ? "Preparing..." : "Download catalogue CSV"}
+        </button>
+      </div>
+
+      <div className="card" style={{ padding: "18px", marginTop: 12 }}>
+        <b style={{ fontSize: 16 }}>Serialized asset register</b>
+        <p className="mu" style={{ fontSize: 13, margin: "4px 0 14px" }}>
+          Export serial numbers, item details, condition, notes and attached photo counts.
+        </p>
+        <button className="btn" disabled={!!busy} onClick={async () => { setErr(null); setBusy("inventoryassets"); try { await download("/inventory/export/assets", "inventory-assets.csv"); } catch (e) { setErr(e); } finally { setBusy(""); } }}>
+          {busy === "inventoryassets" ? "Preparing..." : "Download assets CSV"}
+        </button>
+      </div>
+
+      <div className="card" style={{ padding: "18px", marginTop: 12 }}>
+        <b style={{ fontSize: 16 }}>Inventory movements</b>
+        <p className="mu" style={{ fontSize: 13, margin: "4px 0 14px" }}>
+          Export inventory issue, return, consumption and damage records, including event, quantity, condition and handover notes.
+        </p>
+        <div className="btns">
+          <button className="btn" disabled={!!busy} onClick={async () => { setErr(null); setBusy("inventorycsv"); try { await download("/inventory/export/movements?format=csv", "inventory-movements.csv"); } catch (e) { setErr(e); } finally { setBusy(""); } }}>
+            {busy === "inventorycsv" ? "Preparing..." : "Download CSV"}
+          </button>
+        </div>
+      </div>
+
       <p className="mu small center" style={{ marginTop: 24 }}>
         Exports follow your role permissions and every download is logged in the audit trail.
       </p>
