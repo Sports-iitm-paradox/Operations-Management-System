@@ -1,93 +1,318 @@
-"""Venue-to-control-room dispatch queue with auditable updates."""
+"""Auditable venue-to-control-room dispatch workflow."""
 import datetime as dt
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import Boolean, Text
 from sqlalchemy.orm import Mapped
+
 from .models import Base, PK, FK, S, D, now, Event, User, Audit, Notification
 from .models_ext import EventAssignment, EventPermissionGrant
 from .security import current_user, get_db, GLOBAL
 
-router=APIRouter(prefix='/api/v1')
-class Dispatch(Base):
- __tablename__='dispatch_requests'
- id:Mapped[str]=PK(); event_id:Mapped[str]=FK('events.id',index=True); venue:Mapped[str]=S(160); title:Mapped[str]=S(250); description:Mapped[str]=S(); category:Mapped[str]=S(60); priority:Mapped[str]=S(20,default='MEDIUM'); status:Mapped[str]=S(30,default='REPORTED',index=True); created_by:Mapped[str]=FK('users.id'); assigned_to:Mapped[str|None]=FK('users.id',nullable=True); acknowledged_by:Mapped[str|None]=FK('users.id',nullable=True); due_at= D(nullable=True); resolution:Mapped[str|None]=S(nullable=True); created_at=D(default=now); updated_at=D(default=now)
-class DispatchUpdate(Base):
- __tablename__='dispatch_updates'
- id:Mapped[str]=PK(); request_id:Mapped[str]=FK('dispatch_requests.id',index=True); actor_id:Mapped[str]=FK('users.id'); action:Mapped[str]=S(40); message:Mapped[str]=S(); created_at=D(default=now)
-class Create(BaseModel): event_id:str; venue:str=Field(min_length=2,max_length=160); title:str=Field(min_length=3,max_length=250); description:str=Field(min_length=3); category:str='General'; priority:str='MEDIUM'; due_minutes:int=Field(default=30,ge=5,le=480)
-class Act(BaseModel): message:str=Field(default='',max_length=2000); assigned_to:str|None=None
+router = APIRouter(prefix="/api/v1")
 
-def allowed(db,u,eid):
- if u.role in GLOBAL:return
- if db.query(EventAssignment).filter_by(event_id=eid,user_id=u.id).first():return
- if db.query(EventPermissionGrant).filter_by(event_id=eid,user_id=u.id).first():return
- raise HTTPException(404,'Event not found')
+
+class Dispatch(Base):
+    __tablename__ = "dispatch_requests"
+    id: Mapped[str] = PK()
+    event_id: Mapped[str] = FK("events.id", index=True)
+    venue: Mapped[str] = S(160)
+    title: Mapped[str] = S(250)
+    description: Mapped[str] = S()
+    category: Mapped[str] = S(60)
+    priority: Mapped[str] = S(20, default="MEDIUM")
+    status: Mapped[str] = S(30, default="REPORTED", index=True)
+    created_by: Mapped[str] = FK("users.id")
+    assigned_to: Mapped[str | None] = FK("users.id", nullable=True)
+    acknowledged_by: Mapped[str | None] = FK("users.id", nullable=True)
+    due_at = D(nullable=True)
+    resolution: Mapped[str | None] = S(nullable=True)
+    created_at = D(default=now)
+    updated_at = D(default=now)
+
+
+class DispatchUpdate(Base):
+    __tablename__ = "dispatch_updates"
+    id: Mapped[str] = PK()
+    request_id: Mapped[str] = FK("dispatch_requests.id", index=True)
+    actor_id: Mapped[str] = FK("users.id")
+    action: Mapped[str] = S(40)
+    message: Mapped[str] = S()
+    created_at = D(default=now)
+
+
+class Create(BaseModel):
+    event_id: str
+    venue: str = Field(min_length=2, max_length=160)
+    title: str = Field(min_length=3, max_length=250)
+    description: str = Field(min_length=3, max_length=5000)
+    category: str = Field(default="General", min_length=2, max_length=60)
+    priority: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] = "MEDIUM"
+    due_minutes: int = Field(default=30, ge=5, le=480)
+
+
+class Act(BaseModel):
+    message: str = Field(default="", max_length=2000)
+    assigned_to: str | None = None
+
+
+def allowed(db, user, event_id):
+    if user.role in GLOBAL:
+        return
+    if db.query(EventAssignment).filter_by(event_id=event_id, user_id=user.id).first():
+        return
+    if db.query(EventPermissionGrant).filter_by(event_id=event_id, user_id=user.id).first():
+        return
+    raise HTTPException(404, "Event not found")
+
+
+def can_access_event(db, user, event_id):
+    if user.role in GLOBAL:
+        return True
+    return bool(
+        db.query(EventAssignment).filter_by(event_id=event_id, user_id=user.id).first()
+        or db.query(EventPermissionGrant).filter_by(event_id=event_id, user_id=user.id).first()
+    )
+
 
 def run_sla_sweep(db):
- # Idempotent sweep: a request is escalated once when its SLA expires.
- active=('REPORTED','ACKNOWLEDGED','ASSIGNED','ACCEPTED','IN_PROGRESS','BLOCKED')
- candidates=db.query(Dispatch).filter(Dispatch.status.in_(active),Dispatch.due_at.isnot(None),Dispatch.due_at < now()).all()
- changed=0
- for x in candidates:
-  already=db.query(DispatchUpdate).filter_by(request_id=x.id,action='SLA_ESCALATED').first()
-  if already: continue
-  x.status='ESCALATED';x.priority='CRITICAL';x.updated_at=now()
-  db.add(DispatchUpdate(request_id=x.id,actor_id=x.created_by,action='SLA_ESCALATED',message='Automatically escalated: SLA deadline passed.'))
-  recipients={x.created_by}
-  if x.assigned_to: recipients.add(x.assigned_to)
-  for uid in recipients:
-   db.add(Notification(user_id=uid,title='Dispatch request escalated',body=f'{x.title} at {x.venue} is overdue and has been escalated to Critical.'))
-  changed+=1
- if changed: db.commit()
- return changed
+    """Idempotently escalate active requests once their deadline passes."""
+    active = ("REPORTED", "ACKNOWLEDGED", "ASSIGNED", "ACCEPTED", "IN_PROGRESS", "BLOCKED")
+    candidates = db.query(Dispatch).filter(
+        Dispatch.status.in_(active), Dispatch.due_at.isnot(None), Dispatch.due_at < now()
+    ).all()
+    changed = 0
+    for item in candidates:
+        already = db.query(DispatchUpdate).filter_by(
+            request_id=item.id, action="SLA_ESCALATED"
+        ).first()
+        if already:
+            continue
+        item.status = "ESCALATED"
+        item.priority = "CRITICAL"
+        item.updated_at = now()
+        db.add(DispatchUpdate(
+            request_id=item.id, actor_id=item.created_by, action="SLA_ESCALATED",
+            message="Automatically escalated because the response deadline passed."
+        ))
+        recipients = {item.created_by}
+        if item.assigned_to:
+            recipients.add(item.assigned_to)
+        for user_id in recipients:
+            db.add(Notification(
+                user_id=user_id, title="Dispatch request escalated",
+                body=f"{item.title} at {item.venue} is overdue and has been escalated to Critical."
+            ))
+        changed += 1
+    if changed:
+        db.commit()
+    return changed
 
-def pack(x):
- d={k:getattr(x,k) for k in ('id','event_id','venue','title','description','category','priority','status','created_by','assigned_to','acknowledged_by','due_at','resolution','created_at','updated_at')}
- d['overdue']=bool(x.due_at and x.due_at < now() and x.status not in ('RESOLVED','VERIFIED'))
- d['age_minutes']=max(0,int((now()-x.created_at).total_seconds()//60)) if x.created_at else 0
- return d
-@router.post('/dispatch/requests',status_code=201)
-def create(b:Create,db=Depends(get_db),u=Depends(current_user)):
- if not db.get(Event,b.event_id):raise HTTPException(404,'Event not found')
- allowed(db,u,b.event_id); x=Dispatch(event_id=b.event_id,venue=b.venue,title=b.title,description=b.description,category=b.category,priority=b.priority,created_by=u.id,due_at=now()+dt.timedelta(minutes=b.due_minutes));db.add(x);db.flush();db.add(DispatchUpdate(request_id=x.id,actor_id=u.id,action='REPORTED',message='Request created'));db.commit();return pack(x)
-@router.get('/dispatch/requests')
-def listing(db=Depends(get_db),u=Depends(current_user),status:str|None=None,event_id:str|None=None):
- q=db.query(Dispatch).order_by(Dispatch.created_at.desc()).limit(300)
- if status:q=q.filter(Dispatch.status==status)
- if event_id:allowed(db,u,event_id);q=q.filter(Dispatch.event_id==event_id)
- xs=q.all();return [pack(x) for x in xs if u.role in GLOBAL or x.created_by==u.id or x.assigned_to==u.id or db.query(EventAssignment).filter_by(event_id=x.event_id,user_id=u.id).first() or db.query(EventPermissionGrant).filter_by(event_id=x.event_id,user_id=u.id).first()]
-@router.get('/dispatch/requests/{rid}/updates')
-def updates(rid:str,db=Depends(get_db),u=Depends(current_user)):
- x=db.get(Dispatch,rid)
- if not x:raise HTTPException(404,'Request not found')
- allowed(db,u,x.event_id);return [{'id':z.id,'action':z.action,'message':z.message,'actor_id':z.actor_id,'created_at':z.created_at} for z in db.query(DispatchUpdate).filter_by(request_id=rid).order_by(DispatchUpdate.created_at).all()]
-@router.get('/dispatch/feed')
-def feed(db=Depends(get_db),u=Depends(current_user),since:str|None=None):
- q=db.query(DispatchUpdate).order_by(DispatchUpdate.created_at.desc()).limit(100)
- rows=q.all()
- out=[]
- for z in rows:
-  x=db.get(Dispatch,z.request_id)
-  if not x: continue
-  if u.role not in GLOBAL and x.created_by!=u.id and x.assigned_to!=u.id and not db.query(EventAssignment).filter_by(event_id=x.event_id,user_id=u.id).first() and not db.query(EventPermissionGrant).filter_by(event_id=x.event_id,user_id=u.id).first(): continue
-  out.append({'id':z.id,'request_id':x.id,'title':x.title,'venue':x.venue,'event_id':x.event_id,'action':z.action,'message':z.message,'actor_id':z.actor_id,'created_at':z.created_at,'priority':x.priority,'status':x.status,'overdue':pack(x)['overdue']})
- return out
 
-@router.post('/dispatch/requests/{rid}/{action}')
-def action(rid:str,action:str,b:Act,db=Depends(get_db),u=Depends(current_user)):
- x=db.get(Dispatch,rid)
- if not x:raise HTTPException(404,'Request not found')
- allowed(db,u,x.event_id); allowed_actions={'acknowledge':'ACKNOWLEDGED','assign':'ASSIGNED','accept':'ACCEPTED','start':'IN_PROGRESS','block':'BLOCKED','resolve':'RESOLVED','verify':'VERIFIED','escalate':'ESCALATED'}
- if action not in allowed_actions:raise HTTPException(404,'Unknown action')
- if action=='assign':
-  if u.role not in GLOBAL:raise HTTPException(403,'Control-room access required')
-  if not b.assigned_to or not db.get(User,b.assigned_to):raise HTTPException(422,'Select a valid assignee')
-  x.assigned_to=b.assigned_to
- if action=='acknowledge':x.acknowledged_by=u.id
- if action=='accept' and x.assigned_to!=u.id and u.role not in GLOBAL:raise HTTPException(403,'Only the assigned responder can accept')
- if action in ('resolve','verify') and u.role not in GLOBAL and x.created_by!=u.id:raise HTTPException(403,'Control-room or requester required')
- x.status=allowed_actions[action];x.updated_at=now()
- if action=='verify':x.resolution=x.resolution or b.message or 'Verified'
- if action=='resolve':x.resolution=b.message or 'Resolved'
- db.add(DispatchUpdate(request_id=x.id,actor_id=u.id,action=x.status,message=b.message or action.replace('_',' ').title()));db.add(Audit(actor_id=u.id,action='dispatch.'+action,entity='dispatch_request',entity_id=x.id,after={'status':x.status},reason=b.message or None));db.commit();return pack(x)
+def pack(item):
+    current = now()
+    overdue = bool(
+        item.due_at and item.due_at < current and item.status not in ("RESOLVED", "VERIFIED")
+    )
+    return {
+        key: getattr(item, key) for key in (
+            "id", "event_id", "venue", "title", "description", "category", "priority",
+            "status", "created_by", "assigned_to", "acknowledged_by", "due_at",
+            "resolution", "created_at", "updated_at"
+        )
+    } | {
+        "overdue": overdue,
+        "age_minutes": max(0, int((current - item.created_at).total_seconds() // 60))
+        if item.created_at else 0,
+    }
+
+
+@router.post("/dispatch/requests", status_code=201)
+def create_request(body: Create, db=Depends(get_db), user=Depends(current_user)):
+    if not db.get(Event, body.event_id):
+        raise HTTPException(404, "Event not found")
+    allowed(db, user, body.event_id)
+    item = Dispatch(
+        event_id=body.event_id, venue=body.venue.strip(), title=body.title.strip(),
+        description=body.description.strip(), category=body.category.strip(),
+        priority=body.priority, created_by=user.id,
+        due_at=now() + dt.timedelta(minutes=body.due_minutes),
+    )
+    db.add(item)
+    db.flush()
+    db.add(DispatchUpdate(
+        request_id=item.id, actor_id=user.id, action="REPORTED",
+        message="Request raised and sent to the control room."
+    ))
+    db.add(Audit(
+        actor_id=user.id, action="dispatch.create", entity="dispatch_request",
+        entity_id=item.id, after={"event_id": body.event_id, "venue": body.venue,
+                                  "priority": body.priority}, reason=body.title
+    ))
+    db.commit()
+    return pack(item)
+
+
+@router.get("/dispatch/requests")
+def listing(
+    db=Depends(get_db), user=Depends(current_user), status: str | None = None,
+    event_id: str | None = None, priority: str | None = None,
+    assigned_to: str | None = None, include_closed: bool = True,
+):
+    run_sla_sweep(db)
+    query = db.query(Dispatch)
+    if event_id:
+        allowed(db, user, event_id)
+        query = query.filter(Dispatch.event_id == event_id)
+    elif user.role not in GLOBAL:
+        visible = {
+            row.event_id for row in db.query(EventAssignment).filter_by(user_id=user.id).all()
+        } | {
+            row.event_id for row in db.query(EventPermissionGrant).filter_by(user_id=user.id).all()
+        }
+        query = query.filter(
+            (Dispatch.created_by == user.id) | (Dispatch.assigned_to == user.id)
+            | Dispatch.event_id.in_(visible)
+        )
+    if status:
+        query = query.filter(Dispatch.status == status)
+    if priority:
+        query = query.filter(Dispatch.priority == priority)
+    if assigned_to:
+        query = query.filter(Dispatch.assigned_to == assigned_to)
+    if not include_closed:
+        query = query.filter(Dispatch.status.notin_(("RESOLVED", "VERIFIED")))
+    rows = query.order_by(Dispatch.updated_at.desc()).limit(500).all()
+    return [pack(item) for item in rows]
+
+
+@router.get("/dispatch/requests/{request_id}/updates")
+def updates(request_id: str, db=Depends(get_db), user=Depends(current_user)):
+    item = db.get(Dispatch, request_id)
+    if not item:
+        raise HTTPException(404, "Request not found")
+    allowed(db, user, item.event_id)
+    rows = db.query(DispatchUpdate).filter_by(request_id=request_id).order_by(
+        DispatchUpdate.created_at.asc()
+    ).all()
+    return [{
+        "id": row.id, "action": row.action, "message": row.message,
+        "actor_id": row.actor_id, "created_at": row.created_at
+    } for row in rows]
+
+
+@router.get("/dispatch/feed")
+def feed(db=Depends(get_db), user=Depends(current_user)):
+    run_sla_sweep(db)
+    rows = db.query(DispatchUpdate).order_by(DispatchUpdate.created_at.desc()).limit(150).all()
+    output = []
+    for row in rows:
+        item = db.get(Dispatch, row.request_id)
+        if not item or not can_access_event(db, user, item.event_id):
+            continue
+        output.append({
+            "id": row.id, "request_id": item.id, "title": item.title,
+            "venue": item.venue, "event_id": item.event_id, "action": row.action,
+            "message": row.message, "actor_id": row.actor_id,
+            "created_at": row.created_at, "priority": item.priority,
+            "status": item.status, "overdue": pack(item)["overdue"],
+        })
+    return output
+
+
+@router.post("/dispatch/requests/{request_id}/{action}")
+def perform_action(
+    request_id: str, action: str, body: Act,
+    db=Depends(get_db), user=Depends(current_user)
+):
+    item = db.get(Dispatch, request_id)
+    if not item:
+        raise HTTPException(404, "Request not found")
+    allowed(db, user, item.event_id)
+
+    transitions = {
+        "acknowledge": "ACKNOWLEDGED", "assign": "ASSIGNED", "accept": "ACCEPTED",
+        "start": "IN_PROGRESS", "block": "BLOCKED", "resolve": "RESOLVED",
+        "verify": "VERIFIED", "escalate": "ESCALATED",
+    }
+    if action not in transitions:
+        raise HTTPException(404, "Unknown dispatch action")
+    if item.status == "VERIFIED":
+        raise HTTPException(409, "Verified requests are closed and cannot be changed.")
+    if action == "assign":
+        if user.role not in GLOBAL:
+            raise HTTPException(403, "Only Core or Deputy Core can assign responders.")
+        if not body.assigned_to:
+            raise HTTPException(422, "Select a responder.")
+        assignee = db.get(User, body.assigned_to)
+        if not assignee:
+            raise HTTPException(404, "Responder not found.")
+        if assignee.role not in GLOBAL and not can_access_event(db, assignee, item.event_id):
+            raise HTTPException(422, "Responder must have access to this event.")
+        item.assigned_to = assignee.id
+    elif action == "acknowledge":
+        if item.status not in ("REPORTED", "ESCALATED"):
+            raise HTTPException(409, "This request has already been acknowledged.")
+        item.acknowledged_by = user.id
+    elif action == "accept":
+        if item.assigned_to != user.id and user.role not in GLOBAL:
+            raise HTTPException(403, "Only the assigned responder can accept this request.")
+        if item.status not in ("ASSIGNED", "ACKNOWLEDGED", "ESCALATED"):
+            raise HTTPException(409, "Assign this request before accepting it.")
+    elif action == "start":
+        if item.assigned_to != user.id and user.role not in GLOBAL:
+            raise HTTPException(403, "Only the assigned responder can start this request.")
+        if item.status not in ("ACCEPTED", "ASSIGNED", "ACKNOWLEDGED"):
+            raise HTTPException(409, "Accept or assign this request before starting it.")
+    elif action == "block":
+        if item.assigned_to != user.id and user.role not in GLOBAL:
+            raise HTTPException(403, "Only the assigned responder can block this request.")
+        if item.status not in ("IN_PROGRESS", "ACCEPTED", "ASSIGNED"):
+            raise HTTPException(409, "This request cannot be blocked in its current state.")
+        if len(body.message.strip()) < 3:
+            raise HTTPException(422, "Add a short reason for blocking the request.")
+    elif action == "resolve":
+        if item.assigned_to != user.id and item.created_by != user.id and user.role not in GLOBAL:
+            raise HTTPException(403, "Only the requester, assigned responder or Core can resolve this.")
+        if item.status in ("RESOLVED", "VERIFIED"):
+            raise HTTPException(409, "This request is already resolved.")
+        if len(body.message.strip()) < 3:
+            raise HTTPException(422, "Describe what was done to resolve the request.")
+        item.resolution = body.message.strip()
+    elif action == "verify":
+        if user.role not in GLOBAL:
+            raise HTTPException(403, "Only Core or Deputy Core can verify a resolution.")
+        if item.status != "RESOLVED":
+            raise HTTPException(409, "Only resolved requests can be verified.")
+        item.resolution = item.resolution or body.message.strip() or "Verified by control room."
+    elif action == "escalate":
+        if user.role not in GLOBAL:
+            raise HTTPException(403, "Only Core or Deputy Core can escalate a request.")
+        if item.status in ("RESOLVED", "VERIFIED"):
+            raise HTTPException(409, "Closed requests cannot be escalated.")
+        if len(body.message.strip()) < 3:
+            raise HTTPException(422, "Add a reason for escalation.")
+
+    item.status = transitions[action]
+    item.updated_at = now()
+    message = body.message.strip() or action.replace("_", " ").title()
+    db.add(DispatchUpdate(
+        request_id=item.id, actor_id=user.id, action=item.status, message=message
+    ))
+    db.add(Audit(
+        actor_id=user.id, action=f"dispatch.{action}", entity="dispatch_request",
+        entity_id=item.id, after={"status": item.status, "assigned_to": item.assigned_to},
+        reason=message
+    ))
+    recipients = {item.created_by}
+    if item.assigned_to:
+        recipients.add(item.assigned_to)
+    recipients.discard(user.id)
+    for user_id in recipients:
+        db.add(Notification(
+            user_id=user_id, title=f"Dispatch {item.status.lower().replace('_', ' ')}",
+            body=f"{item.title} at {item.venue}: {message}"
+        ))
+    db.commit()
+    return pack(item)
