@@ -189,6 +189,7 @@ export default function Events() {
             <small className="mu">{e.code}{e.department ? " · " + e.department : ""}</small>
           </button>
           <div className="row-actions event-actions">
+            <button className="btn" onClick={()=>window.location.assign(`/events/${e.id}/workspace`)}>Open event workspace</button>
             <button className="btn-quiet" onClick={()=>{setEditing(e);setF({code:e.code,name:e.name,department:e.department||""})}}>Edit</button>
             {e.status === "DRAFT" && <button className="btn-quiet danger" onClick={()=>{const why=prompt("Reason for deleting this draft event:",reason);if(why&&why.trim().length>=3){setReason(why);del.mutate(e.id)}}}>Delete draft</button>}
           </div>

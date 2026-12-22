@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, case
 from .models import Audit, Event, User
 from .models_ext import InventoryItem, InventoryTransaction, EventPermissionGrant, InventoryFullAccessGrant, InventoryAsset, InventoryAssetPhoto, InventoryItemPhoto
-from .security import current_user, get_db, GLOBAL
+from .security import current_user, get_db, GLOBAL, check_event
 from .services import row
 from . import exporting as ex
 
@@ -370,6 +370,58 @@ def grant(b:GrantIn,db=Depends(get_db),u=Depends(current_user)):
     try: db.commit()
     except Exception: db.rollback(); raise HTTPException(409,"Grant already exists")
     return row(g)
+
+@router.get("/inventory/grants")
+def list_inventory_event_grants(db=Depends(get_db),u=Depends(current_user)):
+    require_core(u)
+    rows=db.query(EventPermissionGrant,User,Event).join(User,User.id==EventPermissionGrant.user_id).join(Event,Event.id==EventPermissionGrant.event_id).order_by(User.name,Event.name,EventPermissionGrant.permission).all()
+    return [{**row(g),"user_name":person.name,"user_email":person.email,"user_role":person.role,"event_name":event.name,"permission_label":"View inventory" if g.permission=="inventory.view" else "Issue / return / record movement"} for g,person,event in rows]
+
+class MultiGrantIn(BaseModel):
+    user_id:str
+    event_ids:list[str]=Field(min_length=1,max_length=200)
+    permission:Literal["inventory.view","inventory.issue"]
+
+@router.post("/inventory/grants/bulk",status_code=201)
+def grant_inventory_events_bulk(b:MultiGrantIn,db=Depends(get_db),u=Depends(current_user)):
+    require_core(u)
+    person=db.get(User,b.user_id)
+    if not person or not person.active: raise HTTPException(404,"Active user not found")
+    ids=list(dict.fromkeys(b.event_ids))
+    if len(ids)!=len(b.event_ids): raise HTTPException(422,"Duplicate events selected")
+    events=db.query(Event).filter(Event.id.in_(ids)).all()
+    if len(events)!=len(ids): raise HTTPException(404,"One or more selected events were not found")
+    existing={(x.event_id,x.permission) for x in db.query(EventPermissionGrant).filter_by(user_id=person.id).all()}
+    added=[]
+    for eid in ids:
+        if (eid,b.permission) not in existing:
+            g=EventPermissionGrant(user_id=person.id,event_id=eid,permission=b.permission,granted_by_id=u.id); db.add(g); added.append(g)
+    db.add(Audit(actor_id=u.id,action="inventory.event_access.bulk_grant",entity="event_permission_grant",after={"user_id":person.id,"event_ids":ids,"permission":b.permission},reason="Bulk event inventory access granted"))
+    db.commit()
+    return {"created":len(added),"already_granted":len(ids)-len(added)}
+
+@router.delete("/inventory/grants/{grant_id}")
+def revoke_inventory_event_grant(grant_id:str,db=Depends(get_db),u=Depends(current_user)):
+    require_core(u)
+    g=db.get(EventPermissionGrant,grant_id)
+    if not g: raise HTTPException(404,"Inventory event grant not found")
+    db.add(Audit(actor_id=u.id,action="inventory.event_access.revoke",entity="event_permission_grant",entity_id=g.id,before={"user_id":g.user_id,"event_id":g.event_id,"permission":g.permission},reason="Inventory event access revoked"))
+    db.delete(g); db.commit(); return {"revoked":True}
+
+@router.get("/events/{event_id}/inventory-summary")
+def event_inventory_summary(event_id:str,db=Depends(get_db),u=Depends(current_user)):
+    check_event(db,u,event_id)
+    rows=db.query(InventoryTransaction,InventoryItem).join(InventoryItem,InventoryItem.id==InventoryTransaction.item_id).filter(InventoryTransaction.event_id==event_id).order_by(InventoryItem.name).all()
+    summary={}
+    for tx,item in rows:
+        rec=summary.setdefault(item.id,{"item_id":item.id,"item_name":item.name,"item_code":item.code,"unit":item.unit,"issued":0,"returned":0,"consumed":0,"damaged":0,"currently_allocated":0})
+        if tx.action=="ISSUE": rec["issued"]+=tx.quantity
+        elif tx.action=="RETURN": rec["returned"]+=tx.quantity
+        elif tx.action=="CONSUME": rec["consumed"]+=tx.quantity
+        elif tx.action=="DAMAGE": rec["damaged"]+=tx.quantity
+    for rec in summary.values(): rec["currently_allocated"]=max(0,rec["issued"]-rec["returned"]-rec["consumed"]-rec["damaged"])
+    return list(summary.values())
+
 @router.get("/inventory/events/{event_id}/ledger")
 def event_ledger(event_id:str,db=Depends(get_db),u=Depends(current_user)):
     scoped(db,u,event_id)

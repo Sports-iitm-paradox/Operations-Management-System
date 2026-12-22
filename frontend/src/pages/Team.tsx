@@ -122,6 +122,8 @@ function Member({ u, w, users, onClose }: { u: any; w?: any; users: any[]; onClo
           <button className="btn block" disabled={role === u.role} onClick={() => rl.mutate()}>
             Change role
           </button>
+          {!self && u.role !== "DEPUTY_CORE" && <button className="btn block" style={{marginTop:8}} disabled={rl.isPending} onClick={() => { if (confirm(`Grant ${u.name} full Sports OMS access by promoting them to Deputy Core? This includes department-wide operational, management and access-grant capabilities.`)) { setRole("DEPUTY_CORE"); rl.mutate(); } }}>Grant full app access · Deputy Core</button>}
+          {u.role === "DEPUTY_CORE" && <p className="mu small">This account already has department-wide app access through the Deputy Core role.</p>}
         </div>
       )}
 

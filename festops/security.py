@@ -50,7 +50,15 @@ def visible_events(db, u: User):
     """None means every event. Otherwise the set of event ids the user may touch."""
     if u.role in GLOBAL: return None
     if u.role in ("COORDINATOR", "SUPER_COORDINATOR"):
-        return {r[0] for r in db.query(EventScope.event_id).filter_by(user_id=u.id)}
+        ids={r[0] for r in db.query(EventScope.event_id).filter_by(user_id=u.id)}
+        # Named event assignments also establish event visibility, so a coordinator
+        # assigned to an event can open its dedicated workspace without a second scope entry.
+        try:
+            from .models_ext import EventAssignment
+            ids |= {r[0] for r in db.query(EventAssignment.event_id).filter_by(user_id=u.id)}
+        except Exception:
+            pass
+        return ids
     ids = {r[0] for r in db.query(EventSession.event_id).join(Duty, Duty.session_id == EventSession.id).filter(Duty.user_id == u.id)}
     return ids | {r[0] for r in db.query(Issue.event_id).filter((Issue.reporter_id == u.id) | (Issue.owner_id == u.id))}
 
