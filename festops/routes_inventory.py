@@ -145,13 +145,49 @@ def update_item(item_id:str,b:ItemPatch,db=Depends(get_db),u=Depends(current_use
     return row(x)
 
 @router.delete("/inventory/items/{item_id}")
-def deactivate_item(item_id:str,db=Depends(get_db),u=Depends(current_user)):
-    require_inventory_admin(db,u); x=db.get(InventoryItem,item_id)
-    if not x or not x.active: raise HTTPException(404,"Inventory item not found")
-    issued=db.query(func.coalesce(func.sum(InventoryTransaction.quantity),0)).filter_by(item_id=x.id,action="ISSUE").scalar() or 0
-    returned=db.query(func.coalesce(func.sum(InventoryTransaction.quantity),0)).filter_by(item_id=x.id,action="RETURN").scalar() or 0
-    if int(issued)-int(returned) > 0: raise HTTPException(409,"Cannot archive item while units are still checked out to events")
-    x.active=False; db.add(Audit(actor_id=u.id,action="inventory.item.archive",entity="inventory_item",entity_id=x.id,reason="Catalogue item archived")); db.commit(); return {"archived":True}
+def delete_item(item_id: str, db=Depends(get_db), u=Depends(current_user)):
+    """Permanently delete a catalogue item and its inventory-owned child rows.
+
+    Keep a standalone audit record, but remove transactions, serialized assets,
+    and photos so the item is actually removed from the database. Refuse while
+    stock is still checked out to an event.
+    """
+    require_inventory_admin(db, u)
+    item = db.get(InventoryItem, item_id)
+    if not item:
+        raise HTTPException(404, "Inventory item not found")
+
+    issued = db.query(func.coalesce(func.sum(InventoryTransaction.quantity), 0)).filter_by(item_id=item.id, action="ISSUE").scalar() or 0
+    returned = db.query(func.coalesce(func.sum(InventoryTransaction.quantity), 0)).filter_by(item_id=item.id, action="RETURN").scalar() or 0
+    if int(issued) - int(returned) > 0:
+        raise HTTPException(409, "Cannot permanently delete this item while units are still checked out to events. Record the returns first.")
+
+    asset_ids = [a.id for a in db.query(InventoryAsset.id).filter_by(item_id=item.id).all()]
+    asset_photo_count = 0
+    if asset_ids:
+        asset_photo_count = db.query(func.count(InventoryAssetPhoto.id)).filter(InventoryAssetPhoto.asset_id.in_(asset_ids)).scalar() or 0
+        db.query(InventoryAssetPhoto).filter(InventoryAssetPhoto.asset_id.in_(asset_ids)).delete(synchronize_session=False)
+    item_photo_count = db.query(func.count(InventoryItemPhoto.id)).filter_by(item_id=item.id).scalar() or 0
+    transaction_count = db.query(func.count(InventoryTransaction.id)).filter_by(item_id=item.id).scalar() or 0
+    asset_count = len(asset_ids)
+
+    db.query(InventoryAsset).filter_by(item_id=item.id).delete(synchronize_session=False)
+    db.query(InventoryItemPhoto).filter_by(item_id=item.id).delete(synchronize_session=False)
+    db.query(InventoryTransaction).filter_by(item_id=item.id).delete(synchronize_session=False)
+    db.add(Audit(
+        actor_id=u.id,
+        action="inventory.item.delete",
+        entity="inventory_item",
+        entity_id=item.id,
+        before={"code": item.code, "name": item.name, "category": item.category,
+                "tracking_mode": item.tracking_mode, "total_quantity": item.total_quantity,
+                "assets_deleted": asset_count, "asset_photos_deleted": int(asset_photo_count),
+                "item_photos_deleted": int(item_photo_count), "transactions_deleted": int(transaction_count)},
+        reason="Inventory item and all item-owned records permanently deleted",
+    ))
+    db.delete(item)
+    db.commit()
+    return {"deleted": True, "assets_deleted": asset_count, "photos_deleted": int(asset_photo_count) + int(item_photo_count), "transactions_deleted": int(transaction_count)}
 
 class AssetIn(BaseModel):
     item_id:str; serial_number:str=Field(min_length=1,max_length=120); condition:Literal["GOOD","DAMAGED","MISSING","UNDER_REPAIR"]="GOOD"; notes:str|None=None
