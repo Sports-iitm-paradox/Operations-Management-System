@@ -159,7 +159,7 @@ function ShellHeader() {
 const navGroups = [
   { label: "WORKSPACE", items: [{to:"/",label:"Department Command Centre",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"}] },
   { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Who is assigned?",icon:"users"},{to:"/staffing",label:"Staff on duty",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/dispatch",label:"Venue Operations",icon:"shield"},{to:"/verticals",label:"Verticals",icon:"users"}] },
-  { label: "ADMINISTRATION", items: [{to:"/team",label:"People & access",icon:"user"},{to:"/exports",label:"Reports & exports",icon:"file"},{to:"/audit",label:"Activity log",icon:"shield"},{to:"/import",label:"Import data",icon:"plus"},{to:"/inventory",label:"Inventory",icon:"box"}] }
+  { label: "ADMINISTRATION", items: [{to:"/team",label:"People & access",icon:"user"},{to:"/documents",label:"Document library",icon:"file"},{to:"/exports",label:"Reports & exports",icon:"file"},{to:"/audit",label:"Activity log",icon:"shield"},{to:"/import",label:"Import data",icon:"plus"},{to:"/inventory",label:"Inventory",icon:"box"}] }
 ];
 function DesktopSidebar(){return <aside className="desktop-sidebar"><div className="sidebar-brand"><span className="sidebar-mark"><BrandLogo size={28}/></span><div><b>Sports OMS</b><small>PARADOX · OPERATIONS</small></div></div>{navGroups.map(g=><div className="sidebar-group" key={g.label}><span className="sidebar-label">{g.label}</span>{g.items.map(it=><NavLink to={it.to} end={it.to==="/"} key={it.to}><Icon n={it.icon} s={18}/><span>{it.label}</span></NavLink>)}</div>)}<div className="sidebar-foot"><span className="live-dot"/> Operational workspace <small>Sports Department</small></div></aside>}
 function GroundQuickActions(){
@@ -178,6 +178,8 @@ function GroundQuickActions(){
       <button role="menuitem" onClick={()=>go("/")}><span className="ground-action-icon">▦</span><span><b>Department Command Centre</b><small>See the department-wide operational picture</small></span></button>
       <button role="menuitem" onClick={()=>go("/dispatch")}><span className="ground-action-icon">⌖</span><span><b>Venue Operations</b><small>Manage venue requests, dispatch and resolutions</small></span></button>
       <button role="menuitem" onClick={()=>go("/calendar")}><span className="ground-action-icon">▣</span><span><b>Today's schedule</b><small>Check what is happening and when</small></span></button>
+      <button role="menuitem" onClick={()=>go("/events")}><span className="ground-action-icon">◇</span><span><b>Events</b><small>Open events and event workspaces</small></span></button>
+      <button role="menuitem" onClick={()=>go("/documents")}><span className="ground-action-icon">▤</span><span><b>Document library</b><small>Open proposals, rulebooks and event files</small></span></button>
       <button role="menuitem" onClick={()=>go("/inventory")}><span className="ground-action-icon">▤</span><span><b>Manage inventory</b><small>View stock, items and inventory activity</small></span></button>
     </div>}
     <button className="ground-actions-trigger" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><span>{open?"×":"＋"}</span>{open?"Close quick actions":"Quick actions"}</button>

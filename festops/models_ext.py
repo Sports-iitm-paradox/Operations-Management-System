@@ -144,6 +144,7 @@ class Document(Base):
     kind: Mapped[str] = S(30)
     title: Mapped[str] = S(250)
     content: Mapped[str] = S()
+    drive_url: Mapped[str | None] = S(nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = S(20, default="DRAFT")
     created_by: Mapped[str | None] = FK("users.id", nullable=True)

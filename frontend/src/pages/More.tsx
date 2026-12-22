@@ -43,6 +43,8 @@ export default function More() {
 
       {/* Department workspaces */}
       <div className="menu">
+        <Link to="/events"><Icon n="cal" s={18}/><span style={{flex:1}}>Events and sessions</span><Icon n="chevronRight" s={16} className="row-card-chevron"/></Link>
+        <Link to="/documents"><Icon n="file" s={18}/><span style={{flex:1}}>Document library</span><Icon n="chevronRight" s={16} className="row-card-chevron"/></Link>
         <Link to="/staffing"><Icon n="users" s={18}/><span style={{flex:1}}>Staffing control room</span><Icon n="chevronRight" s={16} className="row-card-chevron"/></Link>
         <Link to="/tasks"><Icon n="duty" s={18}/><span style={{flex:1}}>Task board</span><Icon n="chevronRight" s={16} className="row-card-chevron"/></Link>
         <Link to="/readiness"><Icon n="check" s={18}/><span style={{flex:1}}>Event readiness</span><Icon n="chevronRight" s={16} className="row-card-chevron"/></Link>

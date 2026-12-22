@@ -137,11 +137,13 @@ class DocumentIn(BaseModel):
     kind: Literal["RULEBOOK", "FAQ", "GUIDELINE", "DESCRIPTION", "WEBSITE_CONTENT", "OPERATIONAL", "OTHER"]
     title: str = Field(min_length=1, max_length=250)
     content: str = ""
+    drive_url: str | None = None
 
 
 class DocumentPatch(BaseModel):
     title: str | None = None
     content: str | None = None
+    drive_url: str | None = None
     status: Literal["DRAFT", "PUBLISHED", "ARCHIVED"] | None = None
 
 
@@ -655,6 +657,15 @@ def complete_milestone(eid: str, kind: str, db=Depends(get_db), u=Depends(requir
 
 # ---------------- Document Repository (Modules 2 & 8) ----------------
 
+def _validate_drive_url(value: str | None):
+    if value is None or not value.strip():
+        return
+    from urllib.parse import urlparse
+    parsed = urlparse(value.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(422, "Document link must be a valid http or https URL")
+
+
 @api_ext.get("/documents")
 def list_documents(event_id: str | None = None, kind: str | None = None, db=Depends(get_db), u=Depends(current_user)):
     q = db.query(Document).order_by(Document.title)
@@ -667,6 +678,7 @@ def list_documents(event_id: str | None = None, kind: str | None = None, db=Depe
 
 @api_ext.post("/documents", status_code=201)
 def create_document(b: DocumentIn, db=Depends(get_db), u=Depends(require("document.write"))):
+    _validate_drive_url(b.drive_url)
     d = Document(**b.model_dump(), created_by=u.id, version=1, status="DRAFT")
     db.add(d)
     commit(db)
@@ -708,6 +720,7 @@ def get_document(did: str, db=Depends(get_db), u=Depends(current_user)):
 
 @api_ext.patch("/documents/{did}")
 def update_document(did: str, b: DocumentPatch, db=Depends(get_db), u=Depends(require("document.write"))):
+    _validate_drive_url(b.drive_url)
     d = get_or_404(db, Document, did)
     # Snapshot the pre-edit content so version history is traceable, per
     # the doc's "Version history and document status should be
