@@ -59,8 +59,17 @@ def visible_events(db, u: User):
         except Exception:
             pass
         return ids
-    ids = {r[0] for r in db.query(EventSession.event_id).join(Duty, Duty.session_id == EventSession.id).filter(Duty.user_id == u.id)}
-    return ids | {r[0] for r in db.query(Issue.event_id).filter((Issue.reporter_id == u.id) | (Issue.owner_id == u.id))}
+    # Volunteers receive exactly the event scopes granted by Core/Deputy Core,
+    # plus events where they have an operational duty or own/report an issue.
+    ids = {r[0] for r in db.query(EventScope.event_id).filter_by(user_id=u.id)}
+    ids |= {r[0] for r in db.query(EventSession.event_id).join(Duty, Duty.session_id == EventSession.id).filter(Duty.user_id == u.id)}
+    ids |= {r[0] for r in db.query(Issue.event_id).filter((Issue.reporter_id == u.id) | (Issue.owner_id == u.id))}
+    try:
+        from .models_ext import EventAssignment
+        ids |= {r[0] for r in db.query(EventAssignment.event_id).filter_by(user_id=u.id)}
+    except Exception:
+        pass
+    return ids
 
 def check_event(db, u: User, event_id: str):
     v = visible_events(db, u)

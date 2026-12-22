@@ -23,6 +23,17 @@ def scoped(db,u,event_id):
     if has_full_inventory_access(db, u): return
     if not db.query(EventPermissionGrant).filter(EventPermissionGrant.user_id==u.id,EventPermissionGrant.event_id==event_id,EventPermissionGrant.permission.in_(("inventory.issue","inventory.view"))).first():
         raise HTTPException(404,"Event not found")
+
+def outstanding_custody(db, item_id: str, event_id: str | None = None) -> int:
+    """Quantity still held by events after returns, consumption and damage."""
+    q = db.query(func.coalesce(func.sum(InventoryTransaction.quantity * case(
+        (InventoryTransaction.action == "ISSUE", 1),
+        (InventoryTransaction.action.in_(("RETURN", "CONSUME", "DAMAGE")), -1),
+        else_=0,
+    )), 0)).filter(InventoryTransaction.item_id == item_id)
+    if event_id is not None:
+        q = q.filter(InventoryTransaction.event_id == event_id)
+    return max(0, int(q.scalar() or 0))
 class ItemIn(BaseModel):
     code:str=Field(min_length=2,max_length=60); name:str=Field(min_length=2,max_length=200); category:str=Field(min_length=2,max_length=80)
     unit:str="piece"; tracking_mode:Literal["QUANTITY","SERIALIZED"]="QUANTITY"; total_quantity:int=Field(ge=0); notes:str|None=None
@@ -157,9 +168,8 @@ def delete_item(item_id: str, db=Depends(get_db), u=Depends(current_user)):
     if not item:
         raise HTTPException(404, "Inventory item not found")
 
-    issued = db.query(func.coalesce(func.sum(InventoryTransaction.quantity), 0)).filter_by(item_id=item.id, action="ISSUE").scalar() or 0
-    returned = db.query(func.coalesce(func.sum(InventoryTransaction.quantity), 0)).filter_by(item_id=item.id, action="RETURN").scalar() or 0
-    if int(issued) - int(returned) > 0:
+    outstanding = outstanding_custody(db, item.id)
+    if outstanding > 0:
         raise HTTPException(409, "Cannot permanently delete this item while units are still checked out to events. Record the returns first.")
 
     asset_ids = [a.id for a in db.query(InventoryAsset.id).filter_by(item_id=item.id).all()]
@@ -441,13 +451,12 @@ def transfer(b:TransferIn,db=Depends(get_db),u=Depends(current_user)):
                 raise HTTPException(403,"Transfer requires issue permission for both events")
     item=db.get(InventoryItem,b.item_id)
     if not item or not item.active: raise HTTPException(404,"Inventory item not found")
-    issued=db.query(func.coalesce(func.sum(InventoryTransaction.quantity),0)).filter_by(item_id=item.id,event_id=b.from_event_id,action="ISSUE").scalar() or 0
-    returned=db.query(func.coalesce(func.sum(InventoryTransaction.quantity),0)).filter_by(item_id=item.id,event_id=b.from_event_id,action="RETURN").scalar() or 0
-    if b.quantity>issued-returned: raise HTTPException(409,f"Source event has only {issued-returned} outstanding units")
+    outstanding=outstanding_custody(db,item.id,b.from_event_id)
+    if b.quantity>outstanding: raise HTTPException(409,f"Source event has only {outstanding} outstanding units")
     transfer_note="Transfer to event: "+b.to_event_id+(" | "+b.note if b.note else "")
     back=InventoryTransaction(item_id=item.id,event_id=b.from_event_id,action="RETURN",quantity=b.quantity,event_poc_id=b.source_poc_id,received_by_id=b.destination_poc_id,note="Transfer out · "+transfer_note,recorded_by_id=u.id)
     onward=InventoryTransaction(item_id=item.id,event_id=b.to_event_id,action="ISSUE",quantity=b.quantity,event_poc_id=b.destination_poc_id,handed_by_id=b.source_poc_id,note="Transfer in from event: "+b.from_event_id+(" | "+b.note if b.note else ""),recorded_by_id=u.id)
-    db.add_all([back,onward]); db.add(Audit(actor_id=u.id,action="inventory.transfer",entity="inventory_item",entity_id=item.id,before={"from_event":b.from_event_id,"outstanding":issued-returned},after={"to_event":b.to_event_id,"quantity":b.quantity},reason=b.note or "Event-to-event custody transfer"))
+    db.add_all([back,onward]); db.add(Audit(actor_id=u.id,action="inventory.transfer",entity="inventory_item",entity_id=item.id,before={"from_event":b.from_event_id,"outstanding":outstanding},after={"to_event":b.to_event_id,"quantity":b.quantity},reason=b.note or "Event-to-event custody transfer"))
     try: db.commit()
     except Exception: db.rollback(); raise HTTPException(409,"Transfer could not be committed; no movement recorded")
     return {"status":"transferred","quantity":b.quantity,"unit":item.unit,"from_event_id":b.from_event_id,"to_event_id":b.to_event_id,"source_transaction":row(back),"destination_transaction":row(onward)}
@@ -462,9 +471,8 @@ def transact(b:TxIn,db=Depends(get_db),u=Depends(current_user)):
     available=item.total_quantity+int(signed or 0)
     if b.action in ("ISSUE","CONSUME","DAMAGE") and b.quantity>available: raise HTTPException(409,f"Only {available} {item.unit}(s) currently available")
     if b.action=="RETURN":
-        issued=db.query(func.coalesce(func.sum(InventoryTransaction.quantity),0)).filter_by(item_id=item.id,event_id=b.event_id,action="ISSUE").scalar() or 0
-        returned=db.query(func.coalesce(func.sum(InventoryTransaction.quantity),0)).filter_by(item_id=item.id,event_id=b.event_id,action="RETURN").scalar() or 0
-        if b.quantity>issued-returned: raise HTTPException(409,"Return quantity exceeds outstanding issued quantity")
+        outstanding=outstanding_custody(db,item.id,b.event_id)
+        if b.quantity>outstanding: raise HTTPException(409,"Return quantity exceeds outstanding issued quantity")
     t=InventoryTransaction(**b.model_dump(exclude={"happened_at"}),happened_at=b.happened_at or dt.datetime.now(dt.timezone.utc),recorded_by_id=u.id)
     db.add(t); db.add(Audit(actor_id=u.id,action="inventory."+b.action.lower(),entity="inventory_transaction",entity_id=t.id,before={"available":available},after={"quantity":b.quantity,"event_id":b.event_id,"item_id":item.id},reason=b.note or "Inventory custody update"))
     db.commit(); return row(t)

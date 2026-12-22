@@ -49,6 +49,8 @@ def env():
     db.add(s1)
     db.flush()
     db.add(EventScope(user_id=ids["co"], event_id=e1.id))
+    db.add(EventScope(user_id=ids["sup"], event_id=e1.id))
+    db.add(EventScope(user_id=ids["v1"], event_id=e1.id))
     db.commit()
     ids.update(e1=e1.id, s1=s1.id)
     return ids
@@ -261,3 +263,50 @@ def test_custom_readiness_check_permissions_and_lifecycle(env):
     assert c.delete(f"{url}/{custom['id']}",headers=H("v1")).status_code==403
     deleted=c.delete(f"{url}/{custom['id']}",headers=H("dep"))
     assert deleted.status_code==200 and deleted.json()["total"]==8 and deleted.json()["score"]==25
+
+
+def test_volunteer_event_scope_controls_event_visibility(env):
+    from festops.security import visible_events
+    db = SessionLocal()
+    try:
+        volunteer = db.query(User).filter_by(email='v1@text.invalid').one()
+        other = Event(code='VOL-SCOPE-TEST', name='Volunteer Scoped Event', status='ACTIVE')
+        db.add(other); db.flush()
+        assert other.id not in visible_events(db, volunteer)
+        db.add(EventScope(user_id=volunteer.id, event_id=other.id))
+        db.commit()
+        assert other.id in visible_events(db, volunteer)
+    finally:
+        db.close()
+
+
+def test_event_documents_are_scoped_and_editable(env):
+    doc = c.post('/api/v1/documents', json={
+        'event_id': env['e1'], 'kind': 'RULEBOOK', 'title': 'Scoped Rulebook', 'drive_url': 'https://drive.google.com/file/d/example'
+    }, headers=H('co'))
+    assert doc.status_code == 201
+    did = doc.json()['id']
+    # A volunteer without event scope cannot fetch the event document.
+    assert c.get(f'/api/v1/documents/{did}', headers=H('v2')).status_code == 404
+    assert c.get('/api/v1/documents', headers=H('v1')).status_code == 200
+    # Core can edit the document type and related event metadata.
+    edited = c.patch(f'/api/v1/documents/{did}', json={'kind': 'GUIDELINE', 'title': 'Updated Rulebook'}, headers=H('core'))
+    assert edited.status_code == 200
+    assert edited.json()['kind'] == 'GUIDELINE'
+    assert edited.json()['title'] == 'Updated Rulebook'
+
+
+def test_inventory_outstanding_custody_accounts_for_consumed_and_damaged(env):
+    from festops.models_ext import InventoryItem, InventoryTransaction
+    from festops.routes_inventory import outstanding_custody
+    db = SessionLocal()
+    try:
+        item = InventoryItem(code='AUDIT-OUT-1', name='Audit Test Item', category='Test', unit='piece', tracking_mode='QUANTITY', total_quantity=20)
+        db.add(item); db.flush()
+        for action, quantity in [('ISSUE', 10), ('RETURN', 2), ('CONSUME', 3), ('DAMAGE', 1)]:
+            db.add(InventoryTransaction(item_id=item.id, event_id=env['e1'], action=action, quantity=quantity))
+        db.commit()
+        assert outstanding_custody(db, item.id) == 4
+        assert outstanding_custody(db, item.id, env['e1']) == 4
+    finally:
+        db.close()

@@ -141,7 +141,9 @@ class DocumentIn(BaseModel):
 
 
 class DocumentPatch(BaseModel):
-    title: str | None = None
+    event_id: str | None = None
+    kind: Literal["RULEBOOK", "FAQ", "GUIDELINE", "DESCRIPTION", "WEBSITE_CONTENT", "OPERATIONAL", "OTHER"] | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=250)
     content: str | None = None
     drive_url: str | None = None
     status: Literal["DRAFT", "PUBLISHED", "ARCHIVED"] | None = None
@@ -239,6 +241,8 @@ def remove_vertical_member(vid: str, member_id: str, db=Depends(get_db), u=Depen
 @api_ext.get("/events/{eid}/assignments")
 def list_event_assignments(eid: str, db=Depends(get_db), u=Depends(current_user)):
     get_or_404(db,Event,eid)
+    from .security import check_event
+    check_event(db,u,eid)
     assignments=[{**row(a),"source":"EVENT_ASSIGNMENT","access_label":a.assignment_role,"permission":"Event responsibility"} for a in db.query(EventAssignment).filter_by(event_id=eid).order_by(EventAssignment.assignment_role).all()]
     grants=db.query(EventPermissionGrant).filter_by(event_id=eid).all()
     seen_users={a["user_id"] for a in assignments}
@@ -258,7 +262,10 @@ def list_event_assignments(eid: str, db=Depends(get_db), u=Depends(current_user)
 
 @api_ext.post("/events/{eid}/assignments",status_code=201)
 def create_event_assignment(eid: str, body: EventAssignmentIn, db=Depends(get_db), u=Depends(require("department.assign"))):
-    get_or_404(db,Event,eid); person=get_or_404(db,User,body.user_id)
+    get_or_404(db,Event,eid)
+    from .security import check_event
+    check_event(db,u,eid)
+    person=get_or_404(db,User,body.user_id)
     if not person.active: raise HTTPException(422,"Selected user is inactive")
     if body.vertical_id: get_or_404(db,Vertical,body.vertical_id)
     a=EventAssignment(event_id=eid,user_id=person.id,assignment_role=body.assignment_role.strip(),vertical_id=body.vertical_id,assigned_by=u.id)
@@ -268,6 +275,8 @@ def create_event_assignment(eid: str, body: EventAssignmentIn, db=Depends(get_db
 
 @api_ext.delete("/events/{eid}/assignments/{assignment_id}")
 def delete_event_assignment(eid: str, assignment_id: str, db=Depends(get_db), u=Depends(require("department.assign"))):
+    from .security import check_event
+    check_event(db,u,eid)
     a=db.query(EventAssignment).filter_by(id=assignment_id,event_id=eid).first()
     if not a: raise HTTPException(404,"Event assignment not found")
     sv.audit(db,u,"event.assignment.delete","event_assignment",a.id,{"event_id":eid,"user_id":a.user_id,"assignment_role":a.assignment_role},None)
@@ -609,12 +618,16 @@ def export_event_readiness(format: Literal["csv","xlsx"]="csv", db=Depends(get_d
 @api_ext.get("/events/{eid}/readiness")
 def get_readiness(eid: str, db=Depends(get_db), u=Depends(current_user)):
     get_or_404(db, Event, eid)
+    from .security import check_event
+    check_event(db, u, eid)
     return readiness_score(db, eid)
 
 
 @api_ext.post("/events/{eid}/readiness/checks")
 def create_readiness_check(eid: str, body: ReadinessCheckIn, db=Depends(get_db), u=Depends(require("readiness.manage"))):
     get_or_404(db, Event, eid)
+    from .security import check_event
+    check_event(db, u, eid)
     count=db.query(EventReadinessCheck).filter_by(event_id=eid).count()
     check=EventReadinessCheck(event_id=eid,title=body.title.strip(),description=body.description,area=body.area.upper(),critical=body.critical,sort_order=count,created_by=u.id)
     db.add(check); commit(db)
@@ -624,6 +637,8 @@ def create_readiness_check(eid: str, body: ReadinessCheckIn, db=Depends(get_db),
 @api_ext.patch("/events/{eid}/readiness/checks/{check_id}")
 def patch_readiness_check(eid: str, check_id: str, body: ReadinessCheckPatch, db=Depends(get_db), u=Depends(require("readiness.manage"))):
     get_or_404(db, Event, eid)
+    from .security import check_event
+    check_event(db, u, eid)
     check=db.query(EventReadinessCheck).filter_by(id=check_id,event_id=eid).first()
     if not check: raise HTTPException(404,"Readiness check not found")
     if body.title is not None: check.title=body.title.strip()
@@ -639,6 +654,8 @@ def patch_readiness_check(eid: str, check_id: str, body: ReadinessCheckPatch, db
 @api_ext.delete("/events/{eid}/readiness/checks/{check_id}")
 def delete_readiness_check(eid: str, check_id: str, db=Depends(get_db), u=Depends(require("readiness.manage"))):
     get_or_404(db, Event, eid)
+    from .security import check_event
+    check_event(db, u, eid)
     check=db.query(EventReadinessCheck).filter_by(id=check_id,event_id=eid).first()
     if not check: raise HTTPException(404,"Readiness check not found")
     db.delete(check); commit(db); return readiness_score(db,eid)
@@ -647,6 +664,8 @@ def delete_readiness_check(eid: str, check_id: str, db=Depends(get_db), u=Depend
 @api_ext.post("/events/{eid}/milestones/{kind}/complete")
 def complete_milestone(eid: str, kind: str, db=Depends(get_db), u=Depends(require("event.write"))):
     get_or_404(db, Event, eid)
+    from .security import check_event
+    check_event(db, u, eid)
     from .models_ext import MILESTONE_KINDS
     if kind not in MILESTONE_KINDS:
         raise HTTPException(422, "Unknown milestone")
@@ -666,11 +685,27 @@ def _validate_drive_url(value: str | None):
         raise HTTPException(422, "Document link must be a valid http or https URL")
 
 
+def _document_or_404_scoped(db, did: str, u: User):
+    d = get_or_404(db, Document, did)
+    if d.event_id:
+        from .security import check_event
+        check_event(db, u, d.event_id)
+    return d
+
+
 @api_ext.get("/documents")
 def list_documents(event_id: str | None = None, kind: str | None = None, db=Depends(get_db), u=Depends(current_user)):
     q = db.query(Document).order_by(Document.title)
     if event_id:
+        from .security import check_event
+        check_event(db, u, event_id)
         q = q.filter(Document.event_id == event_id)
+    else:
+        allowed = visible_events(db, u)
+        if allowed is not None:
+            # Department-wide documents (event_id NULL) remain visible to all
+            # authenticated users; event documents are limited to granted scopes.
+            q = q.filter((Document.event_id.is_(None)) | (Document.event_id.in_(allowed))) if allowed else q.filter(Document.event_id.is_(None))
     if kind:
         q = q.filter(Document.kind == kind)
     return [row(d) for d in q.all()]
@@ -679,6 +714,9 @@ def list_documents(event_id: str | None = None, kind: str | None = None, db=Depe
 @api_ext.post("/documents", status_code=201)
 def create_document(b: DocumentIn, db=Depends(get_db), u=Depends(require("document.write"))):
     _validate_drive_url(b.drive_url)
+    if b.event_id:
+        from .security import check_event
+        check_event(db, u, b.event_id)
     d = Document(**b.model_dump(), created_by=u.id, version=1, status="DRAFT")
     db.add(d)
     commit(db)
@@ -687,7 +725,7 @@ def create_document(b: DocumentIn, db=Depends(get_db), u=Depends(require("docume
 
 @api_ext.post("/documents/{did}/attachments", status_code=201)
 async def upload_document_attachment(did: str, file: UploadFile = File(...), db=Depends(get_db), u=Depends(require("document.write"))):
-    get_or_404(db, Document, did)
+    _document_or_404_scoped(db, did, u)
     name=(file.filename or "attachment").replace("\\", "/").split("/")[-1][:255]
     data=await file.read()
     if not data: raise HTTPException(422,"Choose a non-empty file")
@@ -695,41 +733,48 @@ async def upload_document_attachment(did: str, file: UploadFile = File(...), db=
     a=DocumentAttachment(document_id=did,filename=name,content_type=file.content_type or "application/octet-stream",size=len(data),data=data,uploaded_by=u.id)
     db.add(a); commit(db); return {"id":a.id,"filename":a.filename,"content_type":a.content_type,"size":a.size,"created_at":a.created_at}
 
+
 @api_ext.get("/documents/{did}/attachments")
 def list_document_attachments(did: str, db=Depends(get_db), u=Depends(current_user)):
-    get_or_404(db,Document,did)
+    _document_or_404_scoped(db,did,u)
     return [{"id":a.id,"filename":a.filename,"content_type":a.content_type,"size":a.size,"created_at":a.created_at} for a in db.query(DocumentAttachment).filter_by(document_id=did).order_by(DocumentAttachment.created_at.desc()).all()]
+
 
 @api_ext.get("/documents/{did}/attachments/{aid}")
 def download_document_attachment(did: str, aid: str, db=Depends(get_db), u=Depends(current_user)):
+    _document_or_404_scoped(db,did,u)
     a=db.query(DocumentAttachment).filter_by(id=aid,document_id=did).first()
     if not a: raise HTTPException(404,"Attachment not found")
     from urllib.parse import quote
     return Response(content=a.data,media_type=a.content_type,headers={"Content-Disposition":f"attachment; filename*=UTF-8''{quote(a.filename)}"})
 
+
 @api_ext.delete("/documents/{did}/attachments/{aid}", status_code=204)
 def delete_document_attachment(did: str, aid: str, db=Depends(get_db), u=Depends(require("document.write"))):
+    _document_or_404_scoped(db,did,u)
     a=db.query(DocumentAttachment).filter_by(id=aid,document_id=did).first()
     if not a: raise HTTPException(404,"Attachment not found")
     db.delete(a); commit(db); return Response(status_code=204)
 
+
 @api_ext.get("/documents/{did}")
 def get_document(did: str, db=Depends(get_db), u=Depends(current_user)):
-    return row(get_or_404(db, Document, did))
+    return row(_document_or_404_scoped(db, did, u))
 
 
 @api_ext.patch("/documents/{did}")
 def update_document(did: str, b: DocumentPatch, db=Depends(get_db), u=Depends(require("document.write"))):
     _validate_drive_url(b.drive_url)
-    d = get_or_404(db, Document, did)
-    # Snapshot the pre-edit content so version history is traceable, per
-    # the doc's "Version history and document status should be
-    # maintained to ensure traceability."
+    d = _document_or_404_scoped(db, did, u)
+    changes = b.model_dump(exclude_unset=True)
+    if "event_id" in changes and changes["event_id"]:
+        from .security import check_event
+        check_event(db, u, changes["event_id"])
     if b.content is not None and b.content != d.content:
         db.add(DocumentVersion(document_id=d.id, content=d.content, version=d.version, edited_by=u.id))
         d.version += 1
     from .models import now
-    for k, val in b.model_dump(exclude_unset=True).items():
+    for k, val in changes.items():
         setattr(d, k, val)
     d.updated_at = now()
     commit(db)
@@ -738,7 +783,7 @@ def update_document(did: str, b: DocumentPatch, db=Depends(get_db), u=Depends(re
 
 @api_ext.get("/documents/{did}/versions")
 def list_document_versions(did: str, db=Depends(get_db), u=Depends(current_user)):
-    get_or_404(db, Document, did)
+    _document_or_404_scoped(db, did, u)
     return [row(v) for v in db.query(DocumentVersion).filter_by(document_id=did).order_by(DocumentVersion.version.desc()).all()]
 
 
@@ -747,12 +792,16 @@ def list_document_versions(did: str, db=Depends(get_db), u=Depends(current_user)
 @api_ext.get("/events/{eid}/teams")
 def list_teams(eid: str, db=Depends(get_db), u=Depends(current_user)):
     get_or_404(db, Event, eid)
+    from .security import check_event
+    check_event(db, u, eid)
     return [row(t) for t in db.query(Team).filter_by(event_id=eid).order_by(Team.name).all()]
 
 
 @api_ext.post("/events/{eid}/teams", status_code=201)
 def create_team(eid: str, b: TeamIn, db=Depends(get_db), u=Depends(require("registration.write"))):
     get_or_404(db, Event, eid)
+    from .security import check_event
+    check_event(db, u, eid)
     t = Team(event_id=eid, name=b.name)
     db.add(t)
     commit(db)
@@ -761,6 +810,8 @@ def create_team(eid: str, b: TeamIn, db=Depends(get_db), u=Depends(require("regi
 @api_ext.patch("/events/{eid}/teams/{team_id}")
 def update_team(eid: str, team_id: str, b: TeamPatch, db=Depends(get_db), u=Depends(require("registration.write"))):
     t = get_or_404(db, Team, team_id)
+    from .security import check_event
+    check_event(db, u, eid)
     if t.event_id != eid: raise HTTPException(404, "Team not found in event")
     before = {'name': t.name}
     for k, val in b.model_dump(exclude_unset=True).items(): setattr(t, k, val)
@@ -772,12 +823,16 @@ def update_team(eid: str, team_id: str, b: TeamPatch, db=Depends(get_db), u=Depe
 @api_ext.get("/events/{eid}/participants")
 def list_participants(eid: str, db=Depends(get_db), u=Depends(current_user)):
     get_or_404(db, Event, eid)
+    from .security import check_event
+    check_event(db, u, eid)
     return [row(p) for p in db.query(Participant).filter_by(event_id=eid).order_by(Participant.name).all()]
 
 
 @api_ext.post("/events/{eid}/participants", status_code=201)
 def create_participant(eid: str, b: ParticipantIn, db=Depends(get_db), u=Depends(require("registration.write"))):
     get_or_404(db, Event, eid)
+    from .security import check_event
+    check_event(db, u, eid)
     if b.team_id:
         team = get_or_404(db, Team, b.team_id)
         if team.event_id != eid: raise HTTPException(422, "Team belongs to a different event")
@@ -789,6 +844,8 @@ def create_participant(eid: str, b: ParticipantIn, db=Depends(get_db), u=Depends
 @api_ext.patch("/events/{eid}/participants/{participant_id}")
 def update_participant(eid: str, participant_id: str, b: ParticipantPatch, db=Depends(get_db), u=Depends(require("registration.write"))):
     p = get_or_404(db, Participant, participant_id)
+    from .security import check_event
+    check_event(db, u, eid)
     if p.event_id != eid: raise HTTPException(404, "Participant not found in event")
     if b.team_id:
         team = get_or_404(db, Team, b.team_id)
@@ -803,12 +860,16 @@ def update_participant(eid: str, participant_id: str, b: ParticipantPatch, db=De
 @api_ext.get("/events/{eid}/winners")
 def list_winners(eid: str, db=Depends(get_db), u=Depends(current_user)):
     get_or_404(db, Event, eid)
+    from .security import check_event
+    check_event(db, u, eid)
     return [row(w) for w in db.query(Winner).filter_by(event_id=eid).all()]
 
 
 @api_ext.post("/events/{eid}/winners", status_code=201)
 def create_winner(eid: str, b: WinnerIn, db=Depends(get_db), u=Depends(require("registration.write"))):
     get_or_404(db, Event, eid)
+    from .security import check_event
+    check_event(db, u, eid)
     if b.team_id and get_or_404(db, Team, b.team_id).event_id != eid: raise HTTPException(422, "Team belongs to a different event")
     if b.participant_id and get_or_404(db, Participant, b.participant_id).event_id != eid: raise HTTPException(422, "Participant belongs to a different event")
     w = Winner(event_id=eid, **b.model_dump())
@@ -819,6 +880,8 @@ def create_winner(eid: str, b: WinnerIn, db=Depends(get_db), u=Depends(require("
 @api_ext.patch("/events/{eid}/winners/{winner_id}")
 def update_winner(eid: str, winner_id: str, b: WinnerPatch, db=Depends(get_db), u=Depends(require("registration.write"))):
     w = get_or_404(db, Winner, winner_id)
+    from .security import check_event
+    check_event(db, u, eid)
     if w.event_id != eid: raise HTTPException(404, "Winner record not found in event")
     if b.team_id and get_or_404(db, Team, b.team_id).event_id != eid: raise HTTPException(422, "Team belongs to a different event")
     if b.participant_id and get_or_404(db, Participant, b.participant_id).event_id != eid: raise HTTPException(422, "Participant belongs to a different event")
@@ -863,7 +926,7 @@ def delete_task(tid: str, db=Depends(get_db), u=Depends(require("task.create")))
 
 @api_ext.delete("/documents/{did}", status_code=204)
 def delete_document(did: str, db=Depends(get_db), u=Depends(require("document.write"))):
-    d = get_or_404(db, Document, did)
+    d = _document_or_404_scoped(db, did, u)
     before = {"id": d.id, "title": d.title, "version": d.version, "status": d.status}
     db.query(DocumentVersion).filter_by(document_id=did).delete(synchronize_session=False)
     db.query(DocumentAttachment).filter_by(document_id=did).delete(synchronize_session=False)
@@ -874,6 +937,8 @@ def delete_document(did: str, db=Depends(get_db), u=Depends(require("document.wr
 @api_ext.delete("/events/{eid}/teams/{team_id}", status_code=204)
 def delete_team(eid: str, team_id: str, db=Depends(get_db), u=Depends(require("registration.write"))):
     t = get_or_404(db, Team, team_id)
+    from .security import check_event
+    check_event(db, u, eid)
     if t.event_id != eid:
         raise HTTPException(404, "Team not found in event")
     if db.query(Participant).filter_by(team_id=team_id).count() or db.query(Winner).filter_by(team_id=team_id).count():
@@ -885,6 +950,8 @@ def delete_team(eid: str, team_id: str, db=Depends(get_db), u=Depends(require("r
 @api_ext.delete("/events/{eid}/participants/{participant_id}", status_code=204)
 def delete_participant(eid: str, participant_id: str, db=Depends(get_db), u=Depends(require("registration.write"))):
     p = get_or_404(db, Participant, participant_id)
+    from .security import check_event
+    check_event(db, u, eid)
     if p.event_id != eid:
         raise HTTPException(404, "Participant not found in event")
     if db.query(Winner).filter_by(participant_id=participant_id).count():
@@ -896,6 +963,8 @@ def delete_participant(eid: str, participant_id: str, db=Depends(get_db), u=Depe
 @api_ext.delete("/events/{eid}/winners/{winner_id}", status_code=204)
 def delete_winner(eid: str, winner_id: str, db=Depends(get_db), u=Depends(require("registration.write"))):
     w = get_or_404(db, Winner, winner_id)
+    from .security import check_event
+    check_event(db, u, eid)
     if w.event_id != eid:
         raise HTTPException(404, "Winner record not found in event")
     audit_delete(db, u, "winner", winner_id, {"id": w.id, "event_id": eid, "category": w.category, "position": w.position})
