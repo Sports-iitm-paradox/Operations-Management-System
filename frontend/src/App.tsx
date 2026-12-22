@@ -22,6 +22,7 @@ const Audit = lazy(() => import("./pages/Audit"));
 const Import = lazy(() => import("./pages/Import"));
 const Inventory = lazy(() => import("./pages/Inventory"));
 const EventWorkspace = lazy(() => import("./pages/EventWorkspace"));
+const Documents = lazy(() => import("./pages/Documents"));
 const Notifications = lazy(() => import("./pages/Notifications"));
 
 function Login() {
@@ -221,6 +222,7 @@ export default function App() {
                     <Route path="team" element={<Team />} />
                     <Route path="events" element={<Events />} />
                     <Route path="events/:eventId/workspace" element={<EventWorkspace />} />
+                    <Route path="documents" element={<Documents />} />
                     <Route path="tasks" element={<Tasks />} />
                                         <Route path="readiness" element={<Readiness />} />
                     <Route path="verticals" element={<Verticals />} />

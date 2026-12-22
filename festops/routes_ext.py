@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Respons
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
-from .models import Audit, Event, User, Notification
+from .models import Audit, Event, EventScope, User, Notification
 from .models_ext import (
     EventReadinessCheck, Document, DocumentVersion, Participant, Task, TaskComment, TaskDependency,
     Team, Vertical, Winner, VerticalMember, EventAssignment, TaskTemplate, TaskRecurrence, TaskReminderLog, DocumentAttachment, EventPermissionGrant,
@@ -239,10 +239,19 @@ def list_event_assignments(eid: str, db=Depends(get_db), u=Depends(current_user)
     get_or_404(db,Event,eid)
     assignments=[{**row(a),"source":"EVENT_ASSIGNMENT","access_label":a.assignment_role,"permission":"Event responsibility"} for a in db.query(EventAssignment).filter_by(event_id=eid).order_by(EventAssignment.assignment_role).all()]
     grants=db.query(EventPermissionGrant).filter_by(event_id=eid).all()
-    seen={(a["user_id"],a["source"]) for a in assignments}
+    seen_users={a["user_id"] for a in assignments}
     for g in grants:
-        if (g.user_id,"EVENT_ACCESS") not in seen:
+        if g.user_id not in seen_users:
             assignments.append({"id":g.id,"event_id":eid,"user_id":g.user_id,"assignment_role":"Event access","vertical_id":None,"source":"EVENT_ACCESS","access_label":"Event access","permission":g.permission})
+            seen_users.add(g.user_id)
+    # People & Access stores event visibility in EventScope. Include those
+    # grants too, otherwise users who were scoped from the People page appear
+    # to have no place in the event workspace team.
+    scoped_ids=[r[0] for r in db.query(EventScope.user_id).filter_by(event_id=eid).all()]
+    for uid in scoped_ids:
+        if uid not in seen_users:
+            assignments.append({"id":f"scope:{uid}:{eid}","event_id":eid,"user_id":uid,"assignment_role":"Event access","vertical_id":None,"source":"PEOPLE_ACCESS_SCOPE","access_label":"People & Access","permission":"Event access"})
+            seen_users.add(uid)
     return assignments
 
 @api_ext.post("/events/{eid}/assignments",status_code=201)
