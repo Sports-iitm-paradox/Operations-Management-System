@@ -4,7 +4,6 @@ import { useMutation } from "@tanstack/react-query";
 import { api, hasToken, setToken } from "./api";
 import { useMe } from "./me";
 import { BrandLogo, Err, Field, Icon } from "./ui";
-import Home from "./pages/Home";
 const Tasks = lazy(() => import("./pages/Tasks"));
 const Readiness = lazy(() => import("./pages/Readiness"));
 const Verticals = lazy(() => import("./pages/Verticals"));
@@ -22,10 +21,12 @@ const Exports = lazy(() => import("./pages/Exports"));
 const Audit = lazy(() => import("./pages/Audit"));
 const Import = lazy(() => import("./pages/Import"));
 const Inventory = lazy(() => import("./pages/Inventory"));
+const Notifications = lazy(() => import("./pages/Notifications"));
 
 function Login() {
   const [email, setE] = useState("");
   const [pw, setP] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const m = useMutation({
     mutationFn: () => api("/auth/login", "POST", { email: email.trim(), password: pw }),
     onSuccess: (r: any) => {
@@ -59,14 +60,19 @@ function Login() {
           />
         </Field>
         <Field l="Password">
-          <input
-            type="password"
-            value={pw}
-            onChange={(e) => setP(e.target.value)}
-            autoComplete="current-password"
-            required
-            placeholder="Enter your password"
-          />
+          <div className="password-input-wrap">
+            <input
+              type={showPw ? "text" : "password"}
+              value={pw}
+              onChange={(e) => setP(e.target.value)}
+              autoComplete="current-password"
+              required
+              placeholder="Enter your password"
+            />
+            <button type="button" className="password-visibility-btn" aria-label={showPw ? "Hide password" : "Show password"} aria-pressed={showPw} onClick={() => setShowPw(v => !v)}>
+              <Icon n={showPw ? "eyeOff" : "eye"} s={19}/>
+            </button>
+          </div>
         </Field>
         <Err e={m.error} />
         <button
@@ -144,7 +150,7 @@ function ShellHeader() {
 }
 
 const navGroups = [
-  { label: "WORKSPACE", items: [{to:"/command-center",label:"Live overview",icon:"shield"},{to:"/",label:"Overview",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"}] },
+  { label: "WORKSPACE", items: [{to:"/",label:"Main dashboard",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"}] },
   { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Who is assigned?",icon:"users"},{to:"/staffing",label:"Staff on duty",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/dispatch",label:"Operations Control",icon:"shield"},{to:"/verticals",label:"Verticals",icon:"users"}] },
   { label: "ADMINISTRATION", items: [{to:"/team",label:"People & access",icon:"user"},{to:"/exports",label:"Reports & exports",icon:"file"},{to:"/audit",label:"Activity log",icon:"shield"},{to:"/import",label:"Import data",icon:"plus"},{to:"/inventory",label:"Inventory",icon:"box"}] }
 ];
@@ -162,7 +168,8 @@ function GroundQuickActions(){
       <button role="menuitem" className="ground-action-urgent" onClick={()=>go("/issues?capture=1")}><span className="ground-action-icon">!</span><span><b>Report a problem</b><small>Tell us what needs attention</small></span></button>
       <button role="menuitem" onClick={()=>go("/staffing")}><span className="ground-action-icon">✓</span><span><b>Staff on duty</b><small>See who is present and where help is needed</small></span></button>
       <button role="menuitem" onClick={()=>go("/duties")}><span className="ground-action-icon">◷</span><span><b>Who is assigned?</b><small>See duties and check-ins</small></span></button>
-      <button role="menuitem" onClick={()=>go("/command-center")}><span className="ground-action-icon">▦</span><span><b>Live overview</b><small>See what is happening right now</small></span></button>
+      <button role="menuitem" onClick={()=>go("/")}><span className="ground-action-icon">▦</span><span><b>Main dashboard</b><small>See the department-wide operational picture</small></span></button>
+      <button role="menuitem" onClick={()=>go("/dispatch")}><span className="ground-action-icon">⌖</span><span><b>Operations Control</b><small>Manage venue requests and resolutions</small></span></button>
       <button role="menuitem" onClick={()=>go("/calendar")}><span className="ground-action-icon">▣</span><span><b>Today's schedule</b><small>Check what is happening and when</small></span></button>
       <button role="menuitem" onClick={()=>go("/inventory")}><span className="ground-action-icon">▤</span><span><b>Manage inventory</b><small>View stock, items and inventory activity</small></span></button>
     </div>}
@@ -196,8 +203,9 @@ export default function App() {
                   }
                 >
                   <Routes>
-                    <Route path="command-center" element={<CommandCenter />} />
-                    <Route index element={<Home />} />
+                    <Route path="command-center" element={<Navigate to="/" replace />} />
+                    <Route index element={<CommandCenter />} />
+                    <Route path="notifications" element={<Notifications />} />
                     <Route path="calendar" element={<Calendar />} />
                     <Route path="duties" element={<Duties />} />
                     <Route path="staffing" element={<Staffing />} />
@@ -234,9 +242,13 @@ export default function App() {
                     <Icon n="alert" s={22} />
                     <span>Issues</span>
                   </NavLink>
-                  <NavLink to="/more">
-                    <Icon n="menu" s={22} />
-                    <span>More</span>
+                  <NavLink to="/dispatch">
+                    <Icon n="shield" s={22} />
+                    <span>Ops Control</span>
+                  </NavLink>
+                  <NavLink to="/notifications">
+                    <Icon n="bell" s={22} />
+                    <span>Alerts</span>
                   </NavLink>
                 </div>
                 <div className="home-indicator" />

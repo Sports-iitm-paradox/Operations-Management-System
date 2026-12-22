@@ -2445,3 +2445,14 @@ html.ground-mode .ground-action-heading b{font-size:16px}
 
 .issues-page-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}.issues-page-heading .cal-title-section{margin-bottom:0}.issues-add-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;flex-shrink:0}
 @media(max-width:640px){.issues-page-heading{align-items:center;gap:12px}.issues-page-heading h1{font-size:clamp(24px,6vw,34px)}.issues-page-heading .cal-title-sub{max-width:42vw;font-size:13px;line-height:1.35}.issues-add-button{padding:10px 12px;font-size:13px}}
+
+/* Login password visibility control */
+.password-input-wrap{position:relative;display:flex;align-items:center}
+.password-input-wrap>input{width:100%;padding-right:48px}
+.password-visibility-btn{position:absolute;right:8px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:9px;background:transparent;color:var(--mu);cursor:pointer}
+.password-visibility-btn:hover{background:var(--bg-subtle);color:var(--fg)}
+/* Six focused destinations fit the mobile bottom navigation */
+.tabs-row{gap:0}
+.tabs a{min-width:0}
+.tabs a span{white-space:nowrap;font-size:10px}
+@media(max-width:380px){.tabs a span{font-size:9px}.tabs a{gap:2px}}

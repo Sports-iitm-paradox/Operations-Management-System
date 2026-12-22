@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { api, setToken } from "../api";
 import { ASSIGNERS, MANAGERS, useMe } from "../me";
-import { Chip, Empty, Err, Field, Icon, Sheet, fmtDT } from "../ui";
+import { Chip, Err, Field, Icon, Sheet } from "../ui";
 
 export default function More() {
   const me = useMe();
@@ -12,15 +12,6 @@ export default function More() {
   const [pw, setPw] = useState(false);
   const [f, setF] = useState({ current_password: "", new_password: "" });
 
-  const n = useQuery({
-    queryKey: ["notes"],
-    queryFn: () => api<any[]>("/notifications"),
-    refetchInterval: 15000,
-  });
-  const all = useMutation({
-    mutationFn: () => api("/notifications/read-all", "POST"),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["notes"] }),
-  });
   const ch = useMutation({
     mutationFn: () => api("/auth/change-password", "POST", f),
     onSuccess: () => {
@@ -28,8 +19,6 @@ export default function More() {
       setF({ current_password: "", new_password: "" });
     },
   });
-
-  const unread = n.data?.filter((x) => !x.read_at).length ?? 0;
 
   return (
     <>
@@ -114,30 +103,6 @@ export default function More() {
           <span style={{ flex: 1 }}>Sign out</span>
         </button>
       </div>
-
-      {/* Notifications Section */}
-      <div className="section-header">
-        <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          Notifications
-          {unread > 0 && <span className="badge">{unread}</span>}
-        </h3>
-        {unread > 0 && (
-          <button className="link" onClick={() => all.mutate()}>
-            Mark all read
-          </button>
-        )}
-      </div>
-
-      {n.data?.length === 0 && <Empty t="You are all caught up." icon="check" />}
-      {n.data?.map((x) => (
-        <div className={`card ${x.read_at ? "read" : ""}`} key={x.id}>
-          <div className="bar">
-            <b>{x.title}</b>
-            <small className="mu">{fmtDT(x.created_at)}</small>
-          </div>
-          {x.body && <p className="mu" style={{ fontSize: 13, marginTop: 4 }}>{x.body}</p>}
-        </div>
-      ))}
 
       {pw && (
         <Sheet title="Change password" onClose={() => setPw(false)}>
