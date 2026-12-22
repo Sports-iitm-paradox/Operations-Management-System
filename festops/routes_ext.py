@@ -14,14 +14,14 @@ note.
 import datetime as dt
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
 from .models import Audit, Event, User, Notification
 from .models_ext import (
     EventReadinessCheck, Document, DocumentVersion, Participant, Task, TaskComment, TaskDependency,
-    Team, Vertical, Winner, VerticalMember, EventAssignment, TaskTemplate, TaskRecurrence, TaskReminderLog,
+    Team, Vertical, Winner, VerticalMember, EventAssignment, TaskTemplate, TaskRecurrence, TaskReminderLog, DocumentAttachment, EventPermissionGrant,
 )
 from .security import MANAGE, current_user, get_db, require, visible_events
 from .services import row
@@ -136,7 +136,7 @@ class DocumentIn(BaseModel):
     event_id: str | None = None
     kind: Literal["RULEBOOK", "FAQ", "GUIDELINE", "DESCRIPTION", "WEBSITE_CONTENT", "OPERATIONAL", "OTHER"]
     title: str = Field(min_length=1, max_length=250)
-    content: str = Field(min_length=1)
+    content: str = ""
 
 
 class DocumentPatch(BaseModel):
@@ -237,7 +237,13 @@ def remove_vertical_member(vid: str, member_id: str, db=Depends(get_db), u=Depen
 @api_ext.get("/events/{eid}/assignments")
 def list_event_assignments(eid: str, db=Depends(get_db), u=Depends(current_user)):
     get_or_404(db,Event,eid)
-    return [row(a) for a in db.query(EventAssignment).filter_by(event_id=eid).order_by(EventAssignment.assignment_role).all()]
+    assignments=[{**row(a),"source":"EVENT_ASSIGNMENT","access_label":a.assignment_role,"permission":"Event responsibility"} for a in db.query(EventAssignment).filter_by(event_id=eid).order_by(EventAssignment.assignment_role).all()]
+    grants=db.query(EventPermissionGrant).filter_by(event_id=eid).all()
+    seen={(a["user_id"],a["source"]) for a in assignments}
+    for g in grants:
+        if (g.user_id,"EVENT_ACCESS") not in seen:
+            assignments.append({"id":g.id,"event_id":eid,"user_id":g.user_id,"assignment_role":"Event access","vertical_id":None,"source":"EVENT_ACCESS","access_label":"Event access","permission":g.permission})
+    return assignments
 
 @api_ext.post("/events/{eid}/assignments",status_code=201)
 def create_event_assignment(eid: str, body: EventAssignmentIn, db=Depends(get_db), u=Depends(require("department.assign"))):
@@ -658,6 +664,34 @@ def create_document(b: DocumentIn, db=Depends(get_db), u=Depends(require("docume
     return row(d)
 
 
+@api_ext.post("/documents/{did}/attachments", status_code=201)
+async def upload_document_attachment(did: str, file: UploadFile = File(...), db=Depends(get_db), u=Depends(require("document.write"))):
+    get_or_404(db, Document, did)
+    name=(file.filename or "attachment").replace("\\", "/").split("/")[-1][:255]
+    data=await file.read()
+    if not data: raise HTTPException(422,"Choose a non-empty file")
+    if len(data)>20*1024*1024: raise HTTPException(413,"Document attachments must be 20 MB or smaller")
+    a=DocumentAttachment(document_id=did,filename=name,content_type=file.content_type or "application/octet-stream",size=len(data),data=data,uploaded_by=u.id)
+    db.add(a); commit(db); return {"id":a.id,"filename":a.filename,"content_type":a.content_type,"size":a.size,"created_at":a.created_at}
+
+@api_ext.get("/documents/{did}/attachments")
+def list_document_attachments(did: str, db=Depends(get_db), u=Depends(current_user)):
+    get_or_404(db,Document,did)
+    return [{"id":a.id,"filename":a.filename,"content_type":a.content_type,"size":a.size,"created_at":a.created_at} for a in db.query(DocumentAttachment).filter_by(document_id=did).order_by(DocumentAttachment.created_at.desc()).all()]
+
+@api_ext.get("/documents/{did}/attachments/{aid}")
+def download_document_attachment(did: str, aid: str, db=Depends(get_db), u=Depends(current_user)):
+    a=db.query(DocumentAttachment).filter_by(id=aid,document_id=did).first()
+    if not a: raise HTTPException(404,"Attachment not found")
+    from urllib.parse import quote
+    return Response(content=a.data,media_type=a.content_type,headers={"Content-Disposition":f"attachment; filename*=UTF-8''{quote(a.filename)}"})
+
+@api_ext.delete("/documents/{did}/attachments/{aid}", status_code=204)
+def delete_document_attachment(did: str, aid: str, db=Depends(get_db), u=Depends(require("document.write"))):
+    a=db.query(DocumentAttachment).filter_by(id=aid,document_id=did).first()
+    if not a: raise HTTPException(404,"Attachment not found")
+    db.delete(a); commit(db); return Response(status_code=204)
+
 @api_ext.get("/documents/{did}")
 def get_document(did: str, db=Depends(get_db), u=Depends(current_user)):
     return row(get_or_404(db, Document, did))
@@ -810,6 +844,7 @@ def delete_document(did: str, db=Depends(get_db), u=Depends(require("document.wr
     d = get_or_404(db, Document, did)
     before = {"id": d.id, "title": d.title, "version": d.version, "status": d.status}
     db.query(DocumentVersion).filter_by(document_id=did).delete(synchronize_session=False)
+    db.query(DocumentAttachment).filter_by(document_id=did).delete(synchronize_session=False)
     audit_delete(db, u, "document", did, before)
     db.delete(d); commit(db)
 

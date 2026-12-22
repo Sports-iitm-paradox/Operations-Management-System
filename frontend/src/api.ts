@@ -44,3 +44,8 @@ export async function prepareFile(f: File): Promise<Blob> {
   if (f.size > 3 * 1024 * 1024) throw new Error("Files must be under 3 MB");
   return f;
 }
+export async function uploadForm<T = any>(path: string, file: File): Promise<T> {
+  const form = new FormData(); form.append("file", file, file.name);
+  const r = await fetch("/api/v1" + path, { method: "POST", headers: auth(), body: form });
+  if (!r.ok) return fail(r); return r.json();
+}

@@ -158,6 +158,18 @@ class Document(Base):
     )
 
 
+class DocumentAttachment(Base):
+    __tablename__ = "document_attachments"
+    id: Mapped[str] = PK()
+    document_id: Mapped[str] = FK("documents.id", index=True)
+    filename: Mapped[str] = S(255)
+    content_type: Mapped[str] = S(120, default="application/octet-stream")
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    uploaded_by: Mapped[str | None] = FK("users.id", nullable=True)
+    created_at = D(default=now)
+
+
 class DocumentVersion(Base):
     """Snapshot of a Document's content taken immediately before each edit
     — satisfies the doc's "version history... maintained to ensure
