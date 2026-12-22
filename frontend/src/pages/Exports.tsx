@@ -23,6 +23,10 @@ export default function Exports() {
       { title: "Serialized asset register", description: "Serial numbers, item details, condition, notes and attached photo counts.", endpoint: "/inventory/export/assets", filename: "inventory-assets" },
       { title: "Inventory movements", description: "Issue, return, consumption, damage, event custody, POCs and handover notes.", endpoint: "/inventory/export/movements", filename: "inventory-movements" },
     ]},
+    { heading: "Performance & readiness analytics", description: "Management reports for team capacity and event delivery risk.", cards: [
+      { title: "Team workload report", description: "Assigned tasks, open workload, overdue tasks and completion rates by person.", endpoint: "/reports/task-workload", filename: "team-workload" },
+      { title: "Event readiness report", description: "Readiness percentage, completed checks and critical blockers by event.", endpoint: "/reports/event-readiness", filename: "event-readiness" },
+    ]},
     { heading: "Venue operations", description: "Dispatch requests and a separate chronological action log.", cards: [
       { title: "Dispatch request register", description: "All accessible requests, locations, priorities, owners, deadlines and resolution status.", endpoint: "/dispatch/export/requests", filename: "dispatch-requests" },
       { title: "Dispatch activity timeline", description: "Every acknowledgement, assignment, response, escalation, resolution and verification update.", endpoint: "/dispatch/export/activity", filename: "dispatch-activity" },

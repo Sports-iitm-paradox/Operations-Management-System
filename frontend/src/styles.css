@@ -2456,3 +2456,6 @@ html.ground-mode .ground-action-heading b{font-size:16px}
 .tabs a{min-width:0}
 .tabs a span{white-space:nowrap;font-size:10px}
 @media(max-width:380px){.tabs a span{font-size:9px}.tabs a{gap:2px}}
+
+.top-notifications{position:relative;display:inline-grid;place-items:center;width:38px;height:38px;border:1px solid var(--border,#d9e0e8);border-radius:12px;background:var(--surface,#fff);color:var(--fg,#172033);cursor:pointer}
+.top-notifications span{position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#d83a45;color:#fff;font-size:10px;font-weight:800;display:grid;place-items:center;border:2px solid var(--surface,#fff)}

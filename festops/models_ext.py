@@ -67,6 +67,44 @@ class TaskComment(Base):
     created_at = D(default=now)
 
 
+
+
+class TaskReminderLog(Base):
+    __tablename__ = "task_reminder_logs"
+    id: Mapped[str] = PK()
+    task_id: Mapped[str] = FK("tasks.id", index=True)
+    kind: Mapped[str] = S(20)
+    sent_at = D(default=now)
+    __table_args__ = (UniqueConstraint("task_id", "kind", name="uq_task_reminder_task_kind"),)
+
+
+class TaskTemplate(Base):
+    __tablename__ = "task_templates"
+    id: Mapped[str] = PK()
+    name: Mapped[str] = S(160)
+    title: Mapped[str] = S(250)
+    description: Mapped[str] = S()
+    priority: Mapped[str] = S(10, default="MEDIUM")
+    event_id: Mapped[str | None] = FK("events.id", nullable=True)
+    vertical_id: Mapped[str | None] = FK("verticals.id", nullable=True)
+    created_by: Mapped[str | None] = FK("users.id", nullable=True)
+    created_at = D(default=now)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class TaskRecurrence(Base):
+    __tablename__ = "task_recurrences"
+    id: Mapped[str] = PK()
+    template_id: Mapped[str] = FK("task_templates.id", index=True)
+    assigned_to: Mapped[str | None] = FK("users.id", nullable=True)
+    interval_days: Mapped[int] = mapped_column(Integer)
+    next_run_at = D()
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str | None] = FK("users.id", nullable=True)
+    created_at = D(default=now)
+    __table_args__ = (CheckConstraint("interval_days >= 1 AND interval_days <= 365", name="ck_task_recurrence_interval"),)
+
+
 # --- Module 5: Event Readiness Tracker ------------------------------------
 
 MILESTONE_KINDS = (
@@ -175,6 +213,8 @@ class EventReadinessCheck(Base):
     event_id: Mapped[str] = FK("events.id", index=True)
     title: Mapped[str] = S(220)
     description: Mapped[str | None] = S(nullable=True)
+    area: Mapped[str] = S(40, default="OPERATIONS")
+    critical: Mapped[bool] = mapped_column(Boolean, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     completed: Mapped[bool] = mapped_column(Boolean, default=False)
     completed_at = D(nullable=True)

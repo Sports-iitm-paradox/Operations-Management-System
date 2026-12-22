@@ -20,15 +20,19 @@ def readiness_score(db, event_id: str) -> dict:
             "MULTIMEDIA":"Creative assets received", "VENUE":"Venue confirmed", "REFEREE":"Officials confirmed",
             "REGISTRATION":"Registration checked", "DATA_SUBMISSION":"Final data submitted"}[kind],
             "description":"Standard department checkpoint", "custom":False, "completed":done,
-            "completed_at":m.completed_at.isoformat() if m and m.completed_at else None, "sort_order":index})
+            "completed_at":m.completed_at.isoformat() if m and m.completed_at else None, "sort_order":index,
+            "area": {"RULEBOOK":"OPERATIONS","FAQ":"COMMUNICATIONS","REQUIREMENTS":"OPERATIONS","MULTIMEDIA":"COMMUNICATIONS","VENUE":"VENUE","REFEREE":"STAFFING","REGISTRATION":"OPERATIONS","DATA_SUBMISSION":"OPERATIONS"}[kind], "critical": kind in {"VENUE","REQUIREMENTS"}})
     custom = db.query(EventReadinessCheck).filter_by(event_id=event_id).order_by(EventReadinessCheck.sort_order, EventReadinessCheck.created_at).all()
     for m in custom:
         milestones.append({"id":m.id,"kind":"CUSTOM","title":m.title,"description":m.description,"custom":True,
             "completed":m.completed,"completed_at":m.completed_at.isoformat() if m.completed_at else None,
-            "completed_by":m.completed_by,"created_by":m.created_by,"sort_order":m.sort_order})
+            "completed_by":m.completed_by,"created_by":m.created_by,"sort_order":m.sort_order,
+            "area":m.area,"critical":m.critical})
     completed=sum(1 for m in milestones if m["completed"])
     total=len(milestones)
-    return {"event_id":event_id,"score":round(completed/total*100) if total else 0,"completed":completed,"total":total,"milestones":milestones}
+    critical_open=sum(1 for m in milestones if m.get("critical") and not m["completed"])
+    return {"event_id":event_id,"score":round(completed/total*100) if total else 0,"completed":completed,"total":total,
+        "critical_open":critical_open,"at_risk":critical_open>0,"milestones":milestones}
 
 
 def mark_milestone(db, event_id: str, kind: str):

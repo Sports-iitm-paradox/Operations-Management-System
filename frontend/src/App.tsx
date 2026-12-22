@@ -1,6 +1,6 @@
 import { Suspense, lazy, useState, useEffect } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, hasToken, setToken } from "./api";
 import { useMe } from "./me";
 import { BrandLogo, Err, Field, Icon } from "./ui";
@@ -97,6 +97,7 @@ function ShellHeader() {
   const isCalendar = loc.pathname.startsWith("/calendar");
   const [online, setOnline] = useState(navigator.onLine);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const unreadNotes = useQuery({ queryKey: ["notes"], queryFn: () => api<any[]>("/notifications"), refetchInterval: 15000 });
   useEffect(() => {
     const onOnline = () => setOnline(true);
     const onOffline = () => setOnline(false);
@@ -137,6 +138,10 @@ function ShellHeader() {
             <Icon n="search" s={20} />
           </button>
         )}
+        <button className="top-notifications" aria-label={`Notifications${(unreadNotes.data||[]).filter((n:any)=>!n.read_at).length ? `, ${(unreadNotes.data||[]).filter((n:any)=>!n.read_at).length} unread` : ""}`} onClick={() => nav("/notifications")}>
+          <Icon n="bell" s={20}/>
+          {(unreadNotes.data||[]).filter((n:any)=>!n.read_at).length>0 && <span>{(unreadNotes.data||[]).filter((n:any)=>!n.read_at).length>99?"99+":(unreadNotes.data||[]).filter((n:any)=>!n.read_at).length}</span>}
+        </button>
         <button
           className="avatar-badge"
           aria-label="Profile and settings"
@@ -150,8 +155,8 @@ function ShellHeader() {
 }
 
 const navGroups = [
-  { label: "WORKSPACE", items: [{to:"/",label:"Operations Centre",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"}] },
-  { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Who is assigned?",icon:"users"},{to:"/staffing",label:"Staff on duty",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/dispatch",label:"Operations Control",icon:"shield"},{to:"/verticals",label:"Verticals",icon:"users"}] },
+  { label: "WORKSPACE", items: [{to:"/",label:"Department Command Centre",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"}] },
+  { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Who is assigned?",icon:"users"},{to:"/staffing",label:"Staff on duty",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/dispatch",label:"Venue Operations",icon:"shield"},{to:"/verticals",label:"Verticals",icon:"users"}] },
   { label: "ADMINISTRATION", items: [{to:"/team",label:"People & access",icon:"user"},{to:"/exports",label:"Reports & exports",icon:"file"},{to:"/audit",label:"Activity log",icon:"shield"},{to:"/import",label:"Import data",icon:"plus"},{to:"/inventory",label:"Inventory",icon:"box"}] }
 ];
 function DesktopSidebar(){return <aside className="desktop-sidebar"><div className="sidebar-brand"><span className="sidebar-mark"><BrandLogo size={28}/></span><div><b>Sports OMS</b><small>PARADOX · OPERATIONS</small></div></div>{navGroups.map(g=><div className="sidebar-group" key={g.label}><span className="sidebar-label">{g.label}</span>{g.items.map(it=><NavLink to={it.to} end={it.to==="/"} key={it.to}><Icon n={it.icon} s={18}/><span>{it.label}</span></NavLink>)}</div>)}<div className="sidebar-foot"><span className="live-dot"/> Operational workspace <small>Sports Department</small></div></aside>}
@@ -168,8 +173,8 @@ function GroundQuickActions(){
       <button role="menuitem" className="ground-action-urgent" onClick={()=>go("/issues?capture=1")}><span className="ground-action-icon">!</span><span><b>Report a problem</b><small>Tell us what needs attention</small></span></button>
       <button role="menuitem" onClick={()=>go("/staffing")}><span className="ground-action-icon">✓</span><span><b>Staff on duty</b><small>See who is present and where help is needed</small></span></button>
       <button role="menuitem" onClick={()=>go("/duties")}><span className="ground-action-icon">◷</span><span><b>Who is assigned?</b><small>See duties and check-ins</small></span></button>
-      <button role="menuitem" onClick={()=>go("/")}><span className="ground-action-icon">▦</span><span><b>Operations Centre</b><small>See the department-wide operational picture</small></span></button>
-      <button role="menuitem" onClick={()=>go("/dispatch")}><span className="ground-action-icon">⌖</span><span><b>Operations Control</b><small>Manage venue requests and resolutions</small></span></button>
+      <button role="menuitem" onClick={()=>go("/")}><span className="ground-action-icon">▦</span><span><b>Department Command Centre</b><small>See the department-wide operational picture</small></span></button>
+      <button role="menuitem" onClick={()=>go("/dispatch")}><span className="ground-action-icon">⌖</span><span><b>Venue Operations</b><small>Manage venue requests, dispatch and resolutions</small></span></button>
       <button role="menuitem" onClick={()=>go("/calendar")}><span className="ground-action-icon">▣</span><span><b>Today's schedule</b><small>Check what is happening and when</small></span></button>
       <button role="menuitem" onClick={()=>go("/inventory")}><span className="ground-action-icon">▤</span><span><b>Manage inventory</b><small>View stock, items and inventory activity</small></span></button>
     </div>}
@@ -244,11 +249,7 @@ export default function App() {
                   </NavLink>
                   <NavLink to="/dispatch">
                     <Icon n="shield" s={22} />
-                    <span>Ops Control</span>
-                  </NavLink>
-                  <NavLink to="/notifications">
-                    <Icon n="bell" s={22} />
-                    <span>Alerts</span>
+                    <span>Venue Ops</span>
                   </NavLink>
                 </div>
                 <div className="home-indicator" />

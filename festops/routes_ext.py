@@ -21,11 +21,12 @@ from sqlalchemy.exc import IntegrityError
 from .models import Audit, Event, User, Notification
 from .models_ext import (
     EventReadinessCheck, Document, DocumentVersion, Participant, Task, TaskComment, TaskDependency,
-    Team, Vertical, Winner, VerticalMember, EventAssignment,
+    Team, Vertical, Winner, VerticalMember, EventAssignment, TaskTemplate, TaskRecurrence, TaskReminderLog,
 )
-from .security import MANAGE, current_user, get_db, require
+from .security import MANAGE, current_user, get_db, require, visible_events
 from .services import row
 from . import services as sv
+from . import exporting as ex
 from .services_ext import mark_milestone, readiness_score
 
 api_ext = APIRouter(prefix="/api/v1")
@@ -59,12 +60,32 @@ def page(q, limit, offset):
 class ReadinessCheckIn(BaseModel):
     title: str = Field(min_length=2, max_length=220)
     description: str | None = Field(default=None, max_length=2000)
+    area: str = Field(default="OPERATIONS", max_length=40)
+    critical: bool = False
 
 
 class ReadinessCheckPatch(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=220)
     description: str | None = Field(default=None, max_length=2000)
+    area: str | None = Field(default=None, max_length=40)
+    critical: bool | None = None
     completed: bool | None = None
+
+
+class TaskTemplateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    title: str = Field(min_length=3, max_length=250)
+    description: str = ""
+    priority: Literal["LOW","MEDIUM","HIGH","CRITICAL"] = "MEDIUM"
+    event_id: str | None = None
+    vertical_id: str | None = None
+
+
+class TaskRecurrenceIn(BaseModel):
+    template_id: str
+    assigned_to: str | None = None
+    interval_days: int = Field(ge=1, le=365)
+    first_run_at: dt.datetime
 
 
 class VerticalIn(BaseModel):
@@ -248,6 +269,25 @@ def list_tasks(
     db=Depends(get_db),
     u=Depends(current_user),
 ):
+    # Materialise due recurring tasks on task-queue access. For reliable exact-time
+    # execution, the same routine should also be invoked by a scheduled worker.
+    now_utc=dt.datetime.now(dt.timezone.utc)
+    due_recurrences=db.query(TaskRecurrence).filter(TaskRecurrence.active.is_(True),TaskRecurrence.next_run_at<=now_utc).all()
+    for recurrence in due_recurrences:
+        template=db.get(TaskTemplate,recurrence.template_id)
+        if not template or not template.active:
+            recurrence.active=False
+            continue
+        task=Task(title=template.title,description=template.description,event_id=template.event_id,
+            vertical_id=template.vertical_id,assigned_to=recurrence.assigned_to,assigned_by=recurrence.created_by,
+            priority=template.priority,status="OPEN")
+        db.add(task)
+        if recurrence.assigned_to:
+            db.add(Notification(user_id=recurrence.assigned_to,title="Recurring task created",body=template.title,
+                category="TASK",priority=template.priority))
+        recurrence.next_run_at=recurrence.next_run_at+dt.timedelta(days=recurrence.interval_days)
+    if due_recurrences:
+        commit(db)
     q = db.query(Task).order_by(Task.deadline.is_(None), Task.deadline)
     # Non-managers only ever see their own tasks — mirrors visible_events()'s
     # pattern of narrowing a query for lower-ranked roles rather than
@@ -260,7 +300,28 @@ def list_tasks(
         q = q.filter(Task.vertical_id == vertical_id)
     if status:
         q = q.filter(Task.status == status)
-    return [row(t) for t in page(q, limit, offset)]
+    result=page(q,limit,offset)
+    # Reminder notifications are idempotent. They are emitted on task API
+    # activity; deployments needing exact-time reminders should call this
+    # same logic from a scheduled worker.
+    now_utc=dt.datetime.now(dt.timezone.utc)
+    for task in result:
+        if task.status in {"DONE","CANCELLED"} or not task.deadline or not task.assigned_to:
+            continue
+        deadline=task.deadline if task.deadline.tzinfo else task.deadline.replace(tzinfo=dt.timezone.utc)
+        kind="OVERDUE" if deadline < now_utc else "DUE_SOON" if deadline <= now_utc+dt.timedelta(hours=24) else None
+        if not kind:
+            continue
+        if not db.query(TaskReminderLog).filter_by(task_id=task.id,kind=kind).first():
+            label="Task overdue" if kind=="OVERDUE" else "Task due within 24 hours"
+            db.add(Notification(user_id=task.assigned_to,title=label,body=task.title,category="TASK",
+                priority="CRITICAL" if kind=="OVERDUE" else task.priority))
+            if kind=="OVERDUE" and task.assigned_by and task.assigned_by!=task.assigned_to:
+                db.add(Notification(user_id=task.assigned_by,title="Assigned task is overdue",body=task.title,category="TASK",priority="CRITICAL"))
+            db.add(TaskReminderLog(task_id=task.id,kind=kind))
+    if result:
+        commit(db)
+    return [row(t) for t in result]
 
 
 def validate_task_refs(db, event_id, vertical_id, assigned_to):
@@ -308,7 +369,7 @@ def create_task(b: TaskIn, db=Depends(get_db), u=Depends(require("task.create"))
     t = Task(**b.model_dump(), assigned_by=u.id, status="OPEN")
     db.add(t); db.flush()
     if t.assigned_to and t.assigned_to != u.id:
-        db.add(Notification(user_id=t.assigned_to, title="Task assigned to you", body=t.title))
+        db.add(Notification(user_id=t.assigned_to, title="Task assigned to you", body=t.title, category="TASK", priority=t.priority))
     sv.audit(db, u, "task.create", "task", t.id, None, {"title": t.title, "event_id": t.event_id, "vertical_id": t.vertical_id, "assigned_to": t.assigned_to, "priority": t.priority})
     commit(db)
     return row(t)
@@ -346,7 +407,7 @@ def update_task(tid: str, b: TaskPatch, db=Depends(get_db), u=Depends(require("t
     for k, val in patch.items():
         setattr(t, k, val)
     if t.assigned_to and t.assigned_to != old_assignee and t.assigned_to != u.id:
-        db.add(Notification(user_id=t.assigned_to, title="Task assigned to you", body=t.title))
+        db.add(Notification(user_id=t.assigned_to, title="Task assigned to you", body=t.title, category="TASK", priority=t.priority))
     sv.audit(db, u, "task.update", "task", t.id, before, patch, reason="Task edit / reassignment")
     commit(db)
     return row(t)
@@ -360,6 +421,11 @@ def set_task_status(tid: str, b: TaskStatusIn, db=Depends(get_db), u=Depends(cur
     # issues, kept simple since tasks have no separation-of-duties rule.
     if u.role not in {"CORE", "DEPUTY_CORE"} and t.assigned_to != u.id:
         raise HTTPException(403, "Only the assignee or Core/Deputy Core may update task status")
+    if b.status == "DONE":
+        blockers = db.query(TaskDependency).filter_by(task_id=tid).all()
+        unfinished = [edge.depends_on_task_id for edge in blockers if (db.get(Task, edge.depends_on_task_id) and db.get(Task, edge.depends_on_task_id).status != "DONE")]
+        if unfinished:
+            raise HTTPException(409, f"Complete prerequisite task(s) before closing this task: {', '.join(unfinished)}")
     before = {"status": t.status}
     t.status = b.status
     t.completed_at = now_if_done(b.status)
@@ -427,6 +493,100 @@ def list_task_dependencies(tid: str, db=Depends(get_db), u=Depends(current_user)
     return [d.depends_on_task_id for d in db.query(TaskDependency).filter_by(task_id=tid).all()]
 
 
+# ---------------- Task templates, recurrence and workload ----------------
+
+@api_ext.get("/task-templates")
+def list_task_templates(db=Depends(get_db), u=Depends(current_user)):
+    q=db.query(TaskTemplate).filter_by(active=True).order_by(TaskTemplate.name)
+    return [row(x) for x in q.all()]
+
+@api_ext.post("/task-templates", status_code=201)
+def create_task_template(body: TaskTemplateIn, db=Depends(get_db), u=Depends(require("task.create"))):
+    validate_task_refs(db,body.event_id,body.vertical_id,None)
+    item=TaskTemplate(name=body.name.strip(),title=body.title.strip(),description=body.description,
+        priority=body.priority,event_id=body.event_id,vertical_id=body.vertical_id,created_by=u.id)
+    db.add(item); commit(db)
+    sv.audit(db,u,"task.template.create","task_template",item.id,None,{"name":item.name})
+    return row(item)
+
+@api_ext.post("/task-recurrences", status_code=201)
+def create_task_recurrence(body: TaskRecurrenceIn, db=Depends(get_db), u=Depends(require("task.create"))):
+    template=get_or_404(db,TaskTemplate,body.template_id)
+    enforce_task_assignment(db,u,body.assigned_to)
+    validate_task_refs(db,template.event_id,template.vertical_id,body.assigned_to)
+    item=TaskRecurrence(template_id=template.id,assigned_to=body.assigned_to,interval_days=body.interval_days,
+        next_run_at=body.first_run_at,created_by=u.id)
+    db.add(item); commit(db)
+    sv.audit(db,u,"task.recurrence.create","task_recurrence",item.id,None,{"template_id":template.id,"interval_days":body.interval_days})
+    return row(item)
+
+@api_ext.get("/task-recurrences")
+def list_task_recurrences(db=Depends(get_db), u=Depends(current_user)):
+    if u.role not in MANAGE:
+        raise HTTPException(403,"Recurring task schedules are restricted to task managers")
+    q=db.query(TaskRecurrence).filter_by(active=True).order_by(TaskRecurrence.next_run_at)
+    return [row(x) for x in q.all()]
+
+@api_ext.delete("/task-recurrences/{rid}")
+def stop_task_recurrence(rid: str, db=Depends(get_db), u=Depends(require("task.create"))):
+    item=get_or_404(db,TaskRecurrence,rid); item.active=False; commit(db)
+    sv.audit(db,u,"task.recurrence.stop","task_recurrence",rid,{"active":True},{"active":False})
+    return {"stopped":True}
+
+@api_ext.get("/task-workload")
+def task_workload(db=Depends(get_db), u=Depends(current_user)):
+    if u.role not in MANAGE:
+        raise HTTPException(403,"Workload analytics are restricted to task managers")
+    users=db.query(User).filter_by(active=True).all()
+    output=[]
+    for person in users:
+        q=db.query(Task).filter_by(assigned_to=person.id)
+        all_count=q.count()
+        open_count=q.filter(Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED"))).count()
+        done_count=q.filter(Task.status=="DONE").count()
+        overdue_count=q.filter(Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED")),Task.deadline.isnot(None),Task.deadline < dt.datetime.now(dt.timezone.utc)).count()
+        if all_count:
+            output.append({"user_id":person.id,"name":person.name,"role":person.role,"total":all_count,
+                "open":open_count,"completed":done_count,"overdue":overdue_count,
+                "completion_rate":round(done_count/all_count*100)})
+    return sorted(output,key=lambda x:(-x["overdue"],-x["open"],x["name"].lower()))
+
+@api_ext.get("/task-workload/verticals")
+def task_vertical_workload(db=Depends(get_db), u=Depends(current_user)):
+    if u.role not in MANAGE:
+        raise HTTPException(403,"Team workload analytics are restricted to task managers")
+    output=[]
+    for vertical in db.query(Vertical).order_by(Vertical.name).all():
+        q=db.query(Task).filter_by(vertical_id=vertical.id)
+        total=q.count(); completed=q.filter(Task.status=="DONE").count()
+        open_count=q.filter(Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED"))).count()
+        overdue=q.filter(Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED")),Task.deadline.isnot(None),Task.deadline < dt.datetime.now(dt.timezone.utc)).count()
+        if total: output.append({"vertical_id":vertical.id,"name":vertical.name,"total":total,"open":open_count,"completed":completed,"overdue":overdue,"completion_rate":round(completed/total*100)})
+    return output
+
+
+@api_ext.get("/reports/task-workload")
+def export_task_workload(format: Literal["csv","xlsx"]="csv", db=Depends(get_db), u=Depends(current_user)):
+    data=task_workload(db,u)
+    head=["User","Role","Total tasks","Open","Completed","Overdue","Completion rate"]
+    rows=[[x["name"],x["role"],x["total"],x["open"],x["completed"],x["overdue"],x["completion_rate"]] for x in data]
+    db.add(Audit(actor_id=u.id,action="report.task_workload.export",entity="task",reason=f"Workload report as {format}")); commit(db)
+    return ex.build("team-workload",format,head,rows)
+
+@api_ext.get("/reports/event-readiness")
+def export_event_readiness(format: Literal["csv","xlsx"]="csv", db=Depends(get_db), u=Depends(current_user)):
+    events=db.query(Event).order_by(Event.name).all()
+    allowed=visible_events(db,u)
+    if allowed is not None:
+        events=[event for event in events if event.id in allowed]
+    head=["Event","Readiness %","Completed checks","Total checks","Critical gaps","At risk"]
+    rows=[]
+    for event in events:
+        r=readiness_score(db,event.id)
+        rows.append([event.name,r["score"],r["completed"],r["total"],r["critical_open"],r["at_risk"]])
+    db.add(Audit(actor_id=u.id,action="report.event_readiness.export",entity="event",reason=f"Event readiness report as {format}")); commit(db)
+    return ex.build("event-readiness",format,head,rows)
+
 # ---------------- Readiness Tracker (Module 5) ----------------
 
 @api_ext.get("/events/{eid}/readiness")
@@ -439,7 +599,7 @@ def get_readiness(eid: str, db=Depends(get_db), u=Depends(current_user)):
 def create_readiness_check(eid: str, body: ReadinessCheckIn, db=Depends(get_db), u=Depends(require("readiness.manage"))):
     get_or_404(db, Event, eid)
     count=db.query(EventReadinessCheck).filter_by(event_id=eid).count()
-    check=EventReadinessCheck(event_id=eid,title=body.title.strip(),description=body.description,sort_order=count,created_by=u.id)
+    check=EventReadinessCheck(event_id=eid,title=body.title.strip(),description=body.description,area=body.area.upper(),critical=body.critical,sort_order=count,created_by=u.id)
     db.add(check); commit(db)
     return readiness_score(db,eid)
 
@@ -451,6 +611,8 @@ def patch_readiness_check(eid: str, check_id: str, body: ReadinessCheckPatch, db
     if not check: raise HTTPException(404,"Readiness check not found")
     if body.title is not None: check.title=body.title.strip()
     if body.description is not None: check.description=body.description
+    if body.area is not None: check.area=body.area.upper()
+    if body.critical is not None: check.critical=body.critical
     if body.completed is not None:
         check.completed=body.completed; check.completed_at=__import__('festops.models',fromlist=['now']).now() if body.completed else None
         check.completed_by=u.id if body.completed else None

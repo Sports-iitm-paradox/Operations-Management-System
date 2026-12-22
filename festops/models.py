@@ -80,6 +80,8 @@ class Escalation(Base):
 class Notification(Base):
     __tablename__ = "notifications"
     id: Mapped[str] = PK(); user_id: Mapped[str] = FK("users.id", index=True); title: Mapped[str] = S(250); body: Mapped[str | None] = S(nullable=True)
+    category: Mapped[str] = S(30, default="GENERAL")
+    priority: Mapped[str] = S(12, default="NORMAL")
     created_at = D(default=now); read_at = D(nullable=True)
 
 class Audit(Base):

@@ -99,7 +99,7 @@ export default function Dispatch() {
     <header className="page-head">
       <div>
         <p className="eyebrow">OPERATIONS · CONTROL ROOM</p>
-        <h1>Operations Control</h1>
+        <h1>Venue Operations</h1>
         <p className="mu">Coordinate venue requests, response ownership, deadlines and verified resolutions from one workspace.</p>
       </div>
     </header>
