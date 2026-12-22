@@ -1,11 +1,11 @@
 """Inventory catalogue and immutable custody transactions."""
 import datetime as dt
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, File
 from pydantic import BaseModel, Field
 from sqlalchemy import func, case
 from .models import Audit, Event, User
-from .models_ext import InventoryItem, InventoryTransaction, EventPermissionGrant, InventoryFullAccessGrant, InventoryAsset, InventoryAssetPhoto
+from .models_ext import InventoryItem, InventoryTransaction, EventPermissionGrant, InventoryFullAccessGrant, InventoryAsset, InventoryAssetPhoto, InventoryItemPhoto
 from .security import current_user, get_db, GLOBAL
 from .services import row
 from . import exporting as ex
@@ -44,8 +44,87 @@ def items(db=Depends(get_db),u=Depends(current_user)):
     out=[]
     for x in db.query(InventoryItem).filter_by(active=True).order_by(InventoryItem.category,InventoryItem.name):
         signed=db.query(func.coalesce(func.sum(InventoryTransaction.quantity * case((InventoryTransaction.action.in_(("ISSUE","CONSUME","DAMAGE")), -1), else_=1)),0)).filter_by(item_id=x.id).scalar()
-        out.append({**row(x),"available_quantity":max(0,x.total_quantity+int(signed or 0))})
+        out.append({**row(x),"available_quantity":max(0,x.total_quantity+int(signed or 0)),"photo_count":db.query(func.count(InventoryItemPhoto.id)).filter_by(item_id=x.id).scalar()})
     return out
+@router.post("/inventory/assets/bulk-generate", status_code=201)
+def bulk_generate_assets(item_id: str, quantity: int, prefix: str | None = None, start: int = 1, digits: int = 3, db=Depends(get_db), u=Depends(current_user)):
+    require_inventory_admin(db,u)
+    if quantity < 1 or quantity > 2000 or start < 1 or digits < 2 or digits > 8: raise HTTPException(422,"Quantity must be 1-2000, start positive and digits 2-8")
+    item=db.get(InventoryItem,item_id)
+    if not item or not item.active or item.tracking_mode!="SERIALIZED": raise HTTPException(422,"Choose an active serialized inventory item")
+    stem=(prefix or item.code).strip().upper()
+    existing={a.serial_number for a in db.query(InventoryAsset).filter_by(item_id=item_id).all()}
+    serials=[f"{stem}-{n:0{digits}d}" for n in range(start,start+quantity)]
+    if any(x in existing for x in serials): raise HTTPException(409,"Generated serial range overlaps existing assets. Choose a different start number.")
+    db.add_all([InventoryAsset(item_id=item_id,serial_number=x,condition="GOOD") for x in serials])
+    db.add(Audit(actor_id=u.id,action="inventory.asset.bulk_generate",entity="inventory_asset",after={"item_id":item_id,"quantity":quantity,"prefix":stem,"start":start},reason="Serial numbers generated in bulk"))
+    db.commit(); return {"created":len(serials),"first":serials[0],"last":serials[-1]}
+
+@router.post("/inventory/import", status_code=201)
+async def import_inventory(file: UploadFile = File(...), db=Depends(get_db), u=Depends(current_user)):
+    require_inventory_admin(db,u)
+    if not (file.filename or "").lower().endswith((".xlsx", ".xlsm")): raise HTTPException(415,"Upload an .xlsx workbook")
+    data=await file.read()
+    if len(data)>8*1024*1024: raise HTTPException(413,"Workbook must be 8 MB or smaller")
+    try:
+        from openpyxl import load_workbook
+        wb=load_workbook(__import__("io").BytesIO(data),read_only=True,data_only=True)
+        ws=wb["Inventory"] if "Inventory" in wb.sheetnames else wb.active
+        headers=[str(c.value or "").strip().lower().replace(" ","_") for c in next(ws.iter_rows(min_row=1,max_row=1))]
+        required={"item_code","item_name","category","unit","tracking_mode","quantity"}
+        if not required.issubset(set(headers)): raise ValueError("Missing required columns: "+", ".join(sorted(required-set(headers))))
+        idx={h:i for i,h in enumerate(headers)}; created=[]; updated=[]; errors=[]; seen=set()
+        for rn, cells in enumerate(ws.iter_rows(min_row=2,values_only=True),start=2):
+            if not any(v is not None and str(v).strip() for v in cells): continue
+            try:
+                get=lambda k: cells[idx[k]] if idx[k]<len(cells) else None
+                code=str(get("item_code") or "").strip(); name=str(get("item_name") or "").strip(); category=str(get("category") or "").strip(); unit=str(get("unit") or "piece").strip(); mode=str(get("tracking_mode") or "QUANTITY").strip().upper(); qty=int(get("quantity"))
+                if not code or not name or not category: raise ValueError("item_code, item_name and category are required")
+                if mode not in ("QUANTITY","SERIALIZED"): raise ValueError("tracking_mode must be QUANTITY or SERIALIZED")
+                if qty<0: raise ValueError("quantity cannot be negative")
+                if code in seen: raise ValueError("duplicate item_code in workbook")
+                seen.add(code); x=db.query(InventoryItem).filter_by(code=code).first()
+                if x:
+                    signed=db.query(func.coalesce(func.sum(InventoryTransaction.quantity * case((InventoryTransaction.action.in_(("ISSUE","CONSUME","DAMAGE")), -1), else_=1)),0)).filter_by(item_id=x.id).scalar()
+                    if qty + int(signed or 0) < 0: raise ValueError("quantity would put available stock below zero because units are already issued or consumed")
+                    x.name=name; x.category=category; x.unit=unit; x.tracking_mode=mode; x.total_quantity=qty; x.notes=str(get("notes") or "").strip() or None; updated.append(code)
+                else:
+                    x=InventoryItem(code=code,name=name,category=category,unit=unit,tracking_mode=mode,total_quantity=qty,notes=str(get("notes") or "").strip() or None,created_by=u.id); db.add(x); created.append(code)
+            except Exception as exc: errors.append({"row":rn,"message":str(exc)})
+        if errors: db.rollback(); return {"created":0,"updated":0,"errors":errors,"message":"No rows imported. Fix the listed rows and upload again."}
+        db.add(Audit(actor_id=u.id,action="inventory.import",entity="inventory_item",after={"created":len(created),"updated":len(updated)},reason="Inventory imported from Excel")); db.commit()
+        return {"created":len(created),"updated":len(updated),"errors":[]}
+    except HTTPException: raise
+    except Exception as exc: raise HTTPException(422,f"Could not read workbook: {exc}")
+
+@router.get("/inventory/items/{item_id}/photos")
+def item_photos(item_id:str,db=Depends(get_db),u=Depends(current_user)):
+    require_inventory_admin(db,u)
+    if not db.get(InventoryItem,item_id): raise HTTPException(404,"Inventory item not found")
+    return [row(p) for p in db.query(InventoryItemPhoto).filter_by(item_id=item_id).order_by(InventoryItemPhoto.created_at)]
+
+@router.post("/inventory/items/{item_id}/photos",status_code=201)
+async def add_item_photo(item_id:str,request:Request,filename:str="batch-photo.jpg",db=Depends(get_db),u=Depends(current_user)):
+    require_inventory_admin(db,u); item=db.get(InventoryItem,item_id)
+    if not item: raise HTTPException(404,"Inventory item not found")
+    data=await request.body(); kind="image/jpeg" if data[:3]==b"\xff\xd8\xff" else "image/png" if data[:8]==b"\x89PNG\r\n\x1a\n" else "image/webp" if data[:4]==b"RIFF" and data[8:12]==b"WEBP" else None
+    if not data or len(data)>3*1024*1024: raise HTTPException(413,"Photo must be between 1 byte and 3 MB")
+    if not kind: raise HTTPException(415,"Only JPEG, PNG and WebP photos are accepted")
+    if db.query(InventoryItemPhoto).filter_by(item_id=item_id).count()>=20: raise HTTPException(409,"Photo limit reached for this inventory item")
+    p=InventoryItemPhoto(item_id=item_id,uploader_id=u.id,filename=filename[:180],content_type=kind,size=len(data),data=data); db.add(p); db.commit(); return row(p)
+
+@router.get("/inventory/item-photos/{photo_id}")
+def get_item_photo(photo_id:str,db=Depends(get_db),u=Depends(current_user)):
+    require_inventory_admin(db,u); p=db.get(InventoryItemPhoto,photo_id)
+    if not p: raise HTTPException(404,"Photo not found")
+    return Response(p.data,media_type=p.content_type,headers={"Content-Disposition":f'inline; filename="{p.filename}"',"Cache-Control":"private, max-age=3600"})
+
+@router.delete("/inventory/item-photos/{photo_id}")
+def delete_item_photo(photo_id:str,db=Depends(get_db),u=Depends(current_user)):
+    require_inventory_admin(db,u); p=db.get(InventoryItemPhoto,photo_id)
+    if not p: raise HTTPException(404,"Photo not found")
+    db.delete(p); db.commit(); return {"deleted":True}
+
 class ItemPatch(BaseModel):
     code:str|None=Field(default=None,min_length=2,max_length=60); name:str|None=Field(default=None,min_length=2,max_length=200)
     category:str|None=Field(default=None,min_length=2,max_length=80); unit:str|None=None; total_quantity:int|None=Field(default=None,ge=0)

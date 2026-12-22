@@ -322,3 +322,15 @@ class InventoryAssetPhoto(Base):
     size: Mapped[int] = mapped_column(Integer)
     created_at = D(default=now)
     data = mapped_column(LargeBinary, deferred=True)
+
+
+class InventoryItemPhoto(Base):
+    __tablename__ = "inventory_item_photos"
+    id: Mapped[str] = PK()
+    item_id: Mapped[str] = FK("inventory_items.id", index=True)
+    uploader_id: Mapped[str | None] = FK("users.id", nullable=True)
+    filename: Mapped[str] = S(200)
+    content_type: Mapped[str] = S(60)
+    size: Mapped[int] = mapped_column(Integer)
+    created_at = D(default=now)
+    data = mapped_column(LargeBinary, deferred=True)
