@@ -376,8 +376,9 @@ def task_assignment_allowed(db, creator, target_id):
     if role == "SUPER_COORDINATOR":
         return target.role not in {"CORE", "DEPUTY_CORE"}
     if role == "COORDINATOR":
-        # Direct reports only; only active volunteers are assignable.
-        return target.role == "VOLUNTEER" and target.reports_to_id == creator.id
+        # Coordinators may delegate operational tasks to active volunteers.
+        # Event-level visibility is enforced separately when an event is attached.
+        return target.role == "VOLUNTEER"
     if role == "VOLUNTEER":
         return False
     return False
@@ -390,8 +391,13 @@ def enforce_task_assignment(db, creator, target_id):
 
 @api_ext.post("/tasks", status_code=201)
 def create_task(b: TaskIn, db=Depends(get_db), u=Depends(require("task.create"))):
-    enforce_task_assignment(db, u, b.assigned_to)
+    # Validate references first so malformed/inactive references return their
+    # specific 404/422 response rather than being masked by hierarchy checks.
     validate_task_refs(db, b.event_id, b.vertical_id, b.assigned_to)
+    if b.event_id:
+        from .security import check_event
+        check_event(db, u, b.event_id)
+    enforce_task_assignment(db, u, b.assigned_to)
     t = Task(**b.model_dump(), assigned_by=u.id, status="OPEN")
     db.add(t); db.flush()
     if t.assigned_to and t.assigned_to != u.id:
