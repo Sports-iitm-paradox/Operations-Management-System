@@ -47,7 +47,7 @@ def items(db=Depends(get_db),u=Depends(current_user)):
         out.append({**row(x),"available_quantity":max(0,x.total_quantity+int(signed or 0)),"photo_count":db.query(func.count(InventoryItemPhoto.id)).filter_by(item_id=x.id).scalar()})
     return out
 @router.post("/inventory/assets/bulk-generate", status_code=201)
-def bulk_generate_assets(item_id: str, quantity: int, prefix: str | None = None, start: int = 1, digits: int = 3, db=Depends(get_db), u=Depends(current_user)):
+def bulk_generate_assets(item_id: str, quantity: int, prefix: str | None = None, start: int = 1, digits: int = 3, condition: Literal["GOOD","DAMAGED","MISSING","UNDER_REPAIR"] = "GOOD", db=Depends(get_db), u=Depends(current_user)):
     require_inventory_admin(db,u)
     if quantity < 1 or quantity > 2000 or start < 1 or digits < 2 or digits > 8: raise HTTPException(422,"Quantity must be 1-2000, start positive and digits 2-8")
     item=db.get(InventoryItem,item_id)
@@ -56,8 +56,8 @@ def bulk_generate_assets(item_id: str, quantity: int, prefix: str | None = None,
     existing={a.serial_number for a in db.query(InventoryAsset).filter_by(item_id=item_id).all()}
     serials=[f"{stem}-{n:0{digits}d}" for n in range(start,start+quantity)]
     if any(x in existing for x in serials): raise HTTPException(409,"Generated serial range overlaps existing assets. Choose a different start number.")
-    db.add_all([InventoryAsset(item_id=item_id,serial_number=x,condition="GOOD") for x in serials])
-    db.add(Audit(actor_id=u.id,action="inventory.asset.bulk_generate",entity="inventory_asset",after={"item_id":item_id,"quantity":quantity,"prefix":stem,"start":start},reason="Serial numbers generated in bulk"))
+    db.add_all([InventoryAsset(item_id=item_id,serial_number=x,condition=condition) for x in serials])
+    db.add(Audit(actor_id=u.id,action="inventory.asset.bulk_generate",entity="inventory_asset",after={"item_id":item_id,"quantity":quantity,"prefix":stem,"start":start,"condition":condition},reason="Serial numbers generated in bulk"))
     db.commit(); return {"created":len(serials),"first":serials[0],"last":serials[-1]}
 
 @router.post("/inventory/import", status_code=201)
