@@ -91,3 +91,16 @@ Each member must enable notifications separately on each device. The app's in-ap
 - The VAPID private key and CRON secret must remain server-side.
 - Scheduled announcements are sent when the scheduler next runs after their scheduled time.
 - Read/unread status is tracked in the existing notification inbox. This implementation does not claim confirmed device-level delivery/read receipts from the push provider.
+
+## Troubleshooting: server says VAPID is not configured
+The API checks `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_CLAIMS_EMAIL` at runtime. If the UI reports missing variables:
+1. Open the exact Vercel project that serves the API service.
+2. Confirm all three variable names are spelled exactly and values are non-empty.
+3. Ensure each variable includes the Production environment (Preview variables do not configure Production).
+4. Redeploy after saving the variables. Existing deployments do not automatically receive newly added environment variables.
+5. Sign out/in or refresh the deployed app and retry. The API diagnostics endpoint reports missing variable NAMES only; it never returns secret values.
+
+## Delegated announcement permissions
+Core and Deputy Core have full access. They can open Announcements → Announcement access hierarchy and grant another active member one or more permissions: department-wide publishing, vertical publishing, individual targeting, or Full announcement access. Full access includes all three publishing audiences and visibility of all announcement history. Permissions are checked on the backend. Revoke access removes the delegated permission row.
+
+Individual recipient selection uses searchable checkboxes, a Select all shown action, and a clear selection action. The same responsive layout is used on desktop and mobile.

@@ -155,3 +155,16 @@ class AnnouncementRecipient(Base):
     announcement_id: Mapped[str] = FK("announcements.id", index=True)
     user_id: Mapped[str] = FK("users.id", index=True)
     __table_args__ = (UniqueConstraint("announcement_id", "user_id", name="uq_announcement_recipient"),)
+
+
+class AnnouncementPermission(Base):
+    __tablename__ = "announcement_permissions"
+    id: Mapped[str] = PK()
+    user_id: Mapped[str] = FK("users.id", index=True)
+    can_department: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_vertical: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_individual: Mapped[bool] = mapped_column(Boolean, default=False)
+    manage_all: Mapped[bool] = mapped_column(Boolean, default=False)
+    granted_by: Mapped[str] = FK("users.id")
+    updated_at = D(default=now)
+    __table_args__ = (UniqueConstraint("user_id", name="uq_announcement_permission_user"),)

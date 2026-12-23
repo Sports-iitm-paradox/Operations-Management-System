@@ -36,7 +36,7 @@ export default function Notifications() {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") throw new Error("Notification permission was not granted. You can enable it in your browser settings.");
       const config:any = await api("/push/public-key");
-      if (!config.configured || !config.public_key) throw new Error("Push notifications are not configured on the server yet. Ask the administrator to add the VAPID settings.");
+      if (!config.configured || !config.public_key) throw new Error(`The deployed backend cannot see these VAPID variables: ${(config.missing||["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_CLAIMS_EMAIL"]).join(", ")}. Check Vercel → Project Settings → Environment Variables, select Production, then redeploy the latest deployment. Backend environment: ${config.environment||"unknown"}.`);
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:vapidBytes(config.public_key)});
       await api("/push/subscribe","POST",subscription.toJSON());

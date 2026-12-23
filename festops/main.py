@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from . import exporting as ex, services as sv
 from .importer import run_import
-from .models import Attachment, Audit, Duty, ImportJob, ensure_schema, Escalation, Event, EventScope, EventSession, Issue, IssueHistory, Notification, User, engine, now, utc, PushSubscription, Announcement, DutyReminderLog, AnnouncementRecipient
+from .models import Attachment, Audit, Duty, ImportJob, ensure_schema, Escalation, Event, EventScope, EventSession, Issue, IssueHistory, Notification, User, engine, now, utc, PushSubscription, Announcement, DutyReminderLog, AnnouncementRecipient, AnnouncementPermission
 from .security import GLOBAL, MANAGE, PROD, RANK, check_event, check_pw, current_user, get_db, hash_pw, make_token, require, visible_events
 from .models_ext import Document, DocumentVersion, EventMilestone, EventReadinessCheck, Participant, Task, TaskComment, TaskDependency, Team, Vertical, Winner, VerticalMember, EventAssignment  # register extension tables
 from .routes_ext import api_ext
@@ -375,7 +375,9 @@ def create_user_notification(db, user_id, title, body, category="GENERAL", prior
 
 @api.get("/push/public-key")
 def push_public_key(u=Depends(current_user)):
-    return {"public_key": os.getenv("VAPID_PUBLIC_KEY", ""), "configured": push_configured()}
+    required = ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_CLAIMS_EMAIL"]
+    missing = [name for name in required if not os.getenv(name)]
+    return {"public_key": os.getenv("VAPID_PUBLIC_KEY", ""), "configured": not missing, "missing": missing, "environment": os.getenv("VERCEL_ENV", os.getenv("ENV", "unknown"))}
 
 @api.post("/push/subscribe")
 def push_subscribe(b: PushSubscriptionIn, db=Depends(get_db), u=Depends(current_user)):
@@ -429,8 +431,58 @@ def publish_announcement(db, a):
     return len(set(recipients))
 
 @api.post("/announcements", status_code=201)
+def announcement_permission(db, u):
+    if u.role in {"CORE", "DEPUTY_CORE"}: return {"can_department": True, "can_vertical": True, "can_individual": True, "manage_all": True}
+    row = db.query(AnnouncementPermission).filter_by(user_id=u.id).first()
+    return {k: bool(getattr(row, k, False)) for k in ("can_department", "can_vertical", "can_individual", "manage_all")} if row else {"can_department": False, "can_vertical": False, "can_individual": False, "manage_all": False}
+
+@api.get("/announcements/capabilities")
+def announcement_capabilities(db=Depends(get_db), u=Depends(current_user)):
+    return announcement_permission(db, u)
+
+@api.get("/announcements/recipients")
+def announcement_recipients_list(db=Depends(get_db), u=Depends(current_user)):
+    perm = announcement_permission(db, u)
+    if not any(perm.values()): raise HTTPException(403, "You do not have announcement access")
+    q = db.query(User).filter_by(active=True).order_by(User.name)
+    return [{"id": x.id, "name": x.name, "role": x.role} for x in q.all()]
+
+@api.get("/announcements/permissions")
+def get_announcement_permissions(db=Depends(get_db), u=Depends(current_user)):
+    if u.role not in {"CORE", "DEPUTY_CORE"}: raise HTTPException(403, "Only Core and Deputy Core can manage announcement permissions")
+    rows = db.query(AnnouncementPermission).all()
+    return [{"user_id": x.user_id, "can_department": x.can_department, "can_vertical": x.can_vertical, "can_individual": x.can_individual, "manage_all": x.manage_all} for x in rows]
+
+class AnnouncementPermissionIn(BaseModel):
+    can_department: bool = False
+    can_vertical: bool = False
+    can_individual: bool = False
+    manage_all: bool = False
+
+@api.put("/announcements/permissions/{uid}")
+def set_announcement_permission(uid: str, b: AnnouncementPermissionIn, db=Depends(get_db), u=Depends(current_user)):
+    if u.role not in {"CORE", "DEPUTY_CORE"}: raise HTTPException(403, "Only Core and Deputy Core can delegate announcement access")
+    target = get_or_404(db, User, uid)
+    if target.role in {"CORE", "DEPUTY_CORE"}: raise HTTPException(422, "Core and Deputy Core already have full announcement access")
+    row = db.query(AnnouncementPermission).filter_by(user_id=uid).first()
+    if not row:
+        row = AnnouncementPermission(user_id=uid, granted_by=u.id); db.add(row)
+    for key, value in b.model_dump().items(): setattr(row, key, value)
+    row.updated_at = now()
+    sv.audit(db, u, "announcement.permission", "user", uid, None, b.model_dump())
+    commit(db)
+    return {"user_id": uid, **b.model_dump()}
+
+@api.delete("/announcements/permissions/{uid}")
+def clear_announcement_permission(uid: str, db=Depends(get_db), u=Depends(current_user)):
+    if u.role not in {"CORE", "DEPUTY_CORE"}: raise HTTPException(403, "Only Core and Deputy Core can revoke announcement access")
+    db.query(AnnouncementPermission).filter_by(user_id=uid).delete(); commit(db); return {"ok": True}
+
+@api.post("/announcements", status_code=201)
 def create_announcement(b: AnnouncementIn, db=Depends(get_db), u=Depends(current_user)):
-    if u.role not in {"CORE", "DEPUTY_CORE"}: raise HTTPException(403, "Only Core and Deputy Core can publish announcements")
+    perm = announcement_permission(db, u)
+    if not (perm["manage_all"] or perm.get({"DEPARTMENT":"can_department", "VERTICAL":"can_vertical", "INDIVIDUALS":"can_individual"}[b.audience])):
+        raise HTTPException(403, "You do not have permission to publish to this audience")
     recipients = announcement_recipients(db, b)
     scheduled = utc(b.scheduled_at) if b.scheduled_at else None
     if scheduled and scheduled <= now(): raise HTTPException(422, "Scheduled time must be in the future")
@@ -446,7 +498,7 @@ def create_announcement(b: AnnouncementIn, db=Depends(get_db), u=Depends(current
 
 @api.get("/announcements")
 def list_announcements(db=Depends(get_db), u=Depends(current_user)):
-    if u.role in {"CORE", "DEPUTY_CORE"}:
+    if u.role in {"CORE", "DEPUTY_CORE"} or announcement_permission(db, u)["manage_all"]:
         rows = db.query(Announcement).order_by(Announcement.created_at.desc()).limit(100).all()
     else:
         vertical_ids = [r[0] for r in db.query(VerticalMember.vertical_id).filter_by(user_id=u.id).all()]
