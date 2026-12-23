@@ -430,7 +430,7 @@ def publish_announcement(db, a):
     a.published_at = now()
     return len(set(recipients))
 
-@api.post("/announcements", status_code=201)
+# Permission resolver used by announcement endpoints; this is not an HTTP route.
 def announcement_permission(db, u):
     if u.role in {"CORE", "DEPUTY_CORE"}: return {"can_department": True, "can_vertical": True, "can_individual": True, "manage_all": True}
     row = db.query(AnnouncementPermission).filter_by(user_id=u.id).first()
