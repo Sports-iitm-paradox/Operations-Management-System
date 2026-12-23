@@ -157,7 +157,7 @@ function ShellHeader() {
 }
 
 const navGroups = [
-  { label: "WORKSPACE", items: [{to:"/",label:"Department Command Centre",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"}] },
+  { label: "WORKSPACE", items: [{to:"/",label:"Command Center",icon:"home"},{to:"/events",label:"Events",icon:"cal"},{to:"/readiness",label:"Readiness",icon:"check"},{to:"/tasks",label:"Tasks",icon:"duty"}] },
   { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Who is assigned?",icon:"users"},{to:"/staffing",label:"Staff on duty",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/dispatch",label:"Venue Operations",icon:"shield"},{to:"/verticals",label:"Verticals",icon:"users"}] },
   { label: "ADMINISTRATION", items: [{to:"/team",label:"People & access",icon:"user"},{to:"/documents",label:"Document library",icon:"file"},{to:"/exports",label:"Reports & exports",icon:"file"},{to:"/audit",label:"Activity log",icon:"shield"},{to:"/import",label:"Import data",icon:"plus"},{to:"/inventory",label:"Inventory",icon:"box"}] }
 ];
@@ -175,7 +175,7 @@ function GroundQuickActions(){
       <button role="menuitem" className="ground-action-urgent" onClick={()=>go("/issues?capture=1")}><span className="ground-action-icon">!</span><span><b>Report a problem</b><small>Tell us what needs attention</small></span></button>
       <button role="menuitem" onClick={()=>go("/staffing")}><span className="ground-action-icon">✓</span><span><b>Staff on duty</b><small>See who is present and where help is needed</small></span></button>
       <button role="menuitem" onClick={()=>go("/duties")}><span className="ground-action-icon">◷</span><span><b>Who is assigned?</b><small>See duties and check-ins</small></span></button>
-      <button role="menuitem" onClick={()=>go("/")}><span className="ground-action-icon">▦</span><span><b>Department Command Centre</b><small>See the department-wide operational picture</small></span></button>
+      <button role="menuitem" onClick={()=>go("/")}><span className="ground-action-icon">▦</span><span><b>Command Center</b><small>See the department-wide operational picture</small></span></button>
       <button role="menuitem" onClick={()=>go("/dispatch")}><span className="ground-action-icon">⌖</span><span><b>Venue Operations</b><small>Manage venue requests, dispatch and resolutions</small></span></button>
       <button role="menuitem" onClick={()=>go("/calendar")}><span className="ground-action-icon">▣</span><span><b>Today's schedule</b><small>Check what is happening and when</small></span></button>
       <button role="menuitem" onClick={()=>go("/events")}><span className="ground-action-icon">◇</span><span><b>Events</b><small>Open events and event workspaces</small></span></button>
