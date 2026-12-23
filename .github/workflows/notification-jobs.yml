@@ -9,7 +9,7 @@ jobs:
   run-notification-jobs:
     runs-on: ubuntu-latest
     steps:
-      - name: Run scheduled announcement and duty reminder jobs
+      - name: Run announcements, duty reminders, task reminders and venue SLA jobs
         env:
           OMS_API_URL: ${{ vars.OMS_API_URL }}
           CRON_SECRET: ${{ secrets.OMS_CRON_SECRET }}

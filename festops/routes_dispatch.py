@@ -10,6 +10,7 @@ from .models import Base, PK, FK, S, D, now, Event, User, Audit, Notification
 from .models_ext import EventAssignment, EventPermissionGrant
 from .security import current_user, get_db, GLOBAL
 from . import exporting as ex
+from .notification_service import notify_user
 
 router = APIRouter(prefix="/api/v1")
 
@@ -101,10 +102,9 @@ def run_sla_sweep(db):
         if item.assigned_to:
             recipients.add(item.assigned_to)
         for user_id in recipients:
-            db.add(Notification(
-                user_id=user_id, title="Dispatch request escalated",
-                body=f"{item.title} at {item.venue} is overdue and has been escalated to Critical."
-            ))
+            notify_user(db, user_id, "Venue request escalated",
+                        f"{item.title} at {item.venue} is overdue and has been escalated to Critical.",
+                        "DISPATCH", "CRITICAL", "/dispatch")
         changed += 1
     if changed:
         db.commit()
@@ -151,6 +151,12 @@ def create_request(body: Create, db=Depends(get_db), user=Depends(current_user))
         entity_id=item.id, after={"event_id": body.event_id, "venue": body.venue,
                                   "priority": body.priority}, reason=body.title
     ))
+    # New venue requests go to the central control-room leadership.
+    control_room = db.query(User).filter(User.active.is_(True), User.role.in_(tuple(GLOBAL))).all()
+    for recipient in control_room:
+        if recipient.id != user.id:
+            notify_user(db, recipient.id, "New venue operations request",
+                        f"{item.title} · {item.venue}", "DISPATCH", item.priority, "/dispatch")
     db.commit()
     return pack(item)
 
@@ -311,10 +317,19 @@ def perform_action(
         recipients.add(item.assigned_to)
     recipients.discard(user.id)
     for user_id in recipients:
-        db.add(Notification(
-            user_id=user_id, title=f"Dispatch {item.status.lower().replace('_', ' ')}",
-            body=f"{item.title} at {item.venue}: {message}"
-        ))
+        if action == "assign" and user_id == item.assigned_to:
+            title = "Venue request assigned to you"
+        elif action == "resolve":
+            title = "Venue request resolved"
+        elif action == "verify":
+            title = "Venue resolution verified"
+        elif action == "escalate":
+            title = "Venue request escalated"
+        else:
+            title = f"Venue request {item.status.lower().replace('_', ' ')}"
+        priority = "CRITICAL" if item.status == "ESCALATED" or item.priority == "CRITICAL" else item.priority
+        notify_user(db, user_id, title, f"{item.title} at {item.venue}: {message}",
+                    "DISPATCH", priority, "/dispatch")
     db.commit()
     return pack(item)
 

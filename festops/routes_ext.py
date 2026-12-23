@@ -28,6 +28,7 @@ from .services import row
 from . import services as sv
 from . import exporting as ex
 from .services_ext import mark_milestone, readiness_score
+from .notification_service import notify_user
 
 api_ext = APIRouter(prefix="/api/v1")
 
@@ -309,8 +310,8 @@ def list_tasks(
             priority=template.priority,status="OPEN")
         db.add(task)
         if recurrence.assigned_to:
-            db.add(Notification(user_id=recurrence.assigned_to,title="Recurring task created",body=template.title,
-                category="TASK",priority=template.priority))
+            notify_user(db, recurrence.assigned_to, "Recurring task created", template.title,
+                        "TASK", template.priority, "/tasks")
         recurrence.next_run_at=recurrence.next_run_at+dt.timedelta(days=recurrence.interval_days)
     if due_recurrences:
         commit(db)
@@ -327,27 +328,49 @@ def list_tasks(
     if status:
         q = q.filter(Task.status == status)
     result=page(q,limit,offset)
-    # Reminder notifications are idempotent. They are emitted on task API
-    # activity; deployments needing exact-time reminders should call this
-    # same logic from a scheduled worker.
-    now_utc=dt.datetime.now(dt.timezone.utc)
-    for task in result:
-        if task.status in {"DONE","CANCELLED"} or not task.deadline or not task.assigned_to:
-            continue
-        deadline=task.deadline if task.deadline.tzinfo else task.deadline.replace(tzinfo=dt.timezone.utc)
-        kind="OVERDUE" if deadline < now_utc else "DUE_SOON" if deadline <= now_utc+dt.timedelta(hours=24) else None
-        if not kind:
-            continue
-        if not db.query(TaskReminderLog).filter_by(task_id=task.id,kind=kind).first():
-            label="Task overdue" if kind=="OVERDUE" else "Task due within 24 hours"
-            db.add(Notification(user_id=task.assigned_to,title=label,body=task.title,category="TASK",
-                priority="CRITICAL" if kind=="OVERDUE" else task.priority))
-            if kind=="OVERDUE" and task.assigned_by and task.assigned_by!=task.assigned_to:
-                db.add(Notification(user_id=task.assigned_by,title="Assigned task is overdue",body=task.title,category="TASK",priority="CRITICAL"))
-            db.add(TaskReminderLog(task_id=task.id,kind=kind))
-    if result:
-        commit(db)
     return [row(t) for t in result]
+
+
+def run_task_notification_sweep(db, current=None):
+    """Send deadline reminders from the scheduled worker, once per task/kind.
+
+    The worker runs every five minutes. Each reminder has a five-minute window
+    on either side of its target so scheduler jitter does not silently miss it.
+    Overdue is emitted once after the deadline.
+    """
+    current = current or dt.datetime.now(dt.timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=dt.timezone.utc)
+    rules = (("24H", 1440, 5), ("1H", 60, 5), ("15M", 15, 5))
+    tasks = db.query(Task).filter(
+        Task.assigned_to.isnot(None), Task.deadline.isnot(None),
+        Task.status.notin_(("DONE", "CANCELLED"))
+    ).all()
+    sent = 0
+    for task in tasks:
+        deadline = task.deadline if task.deadline.tzinfo else task.deadline.replace(tzinfo=dt.timezone.utc)
+        kind = None
+        if deadline < current:
+            kind = "OVERDUE"
+        else:
+            minutes_left = (deadline - current).total_seconds() / 60
+            for candidate, target, window in rules:
+                if target - window <= minutes_left < target + window:
+                    kind = candidate
+                    break
+        if not kind or db.query(TaskReminderLog).filter_by(task_id=task.id, kind=kind).first():
+            continue
+        labels = {"24H": "Task deadline in 24 hours", "1H": "Task deadline in 1 hour",
+                  "15M": "Task deadline in 15 minutes", "OVERDUE": "Task overdue"}
+        priority = "CRITICAL" if kind == "OVERDUE" else ("HIGH" if kind in {"1H", "15M"} else task.priority)
+        notify_user(db, task.assigned_to, labels[kind], task.title, "TASK", priority, "/tasks")
+        if kind == "OVERDUE" and task.assigned_by and task.assigned_by != task.assigned_to:
+            notify_user(db, task.assigned_by, "Assigned task is overdue", task.title, "TASK", "CRITICAL", "/tasks")
+        db.add(TaskReminderLog(task_id=task.id, kind=kind))
+        sent += 1
+    if sent:
+        db.commit()
+    return sent
 
 
 def validate_task_refs(db, event_id, vertical_id, assigned_to):
@@ -401,7 +424,7 @@ def create_task(b: TaskIn, db=Depends(get_db), u=Depends(require("task.create"))
     t = Task(**b.model_dump(), assigned_by=u.id, status="OPEN")
     db.add(t); db.flush()
     if t.assigned_to and t.assigned_to != u.id:
-        db.add(Notification(user_id=t.assigned_to, title="Task assigned to you", body=t.title, category="TASK", priority=t.priority))
+        notify_user(db, t.assigned_to, "Task assigned to you", t.title, "TASK", t.priority, "/tasks")
     sv.audit(db, u, "task.create", "task", t.id, None, {"title": t.title, "event_id": t.event_id, "vertical_id": t.vertical_id, "assigned_to": t.assigned_to, "priority": t.priority})
     commit(db)
     return row(t)
@@ -436,10 +459,20 @@ def update_task(tid: str, b: TaskPatch, db=Depends(get_db), u=Depends(require("t
     validate_task_refs(db, patch.get("event_id", t.event_id), patch.get("vertical_id", t.vertical_id), patch.get("assigned_to", t.assigned_to))
     before = {k: getattr(t, k) for k in patch}
     old_assignee = t.assigned_to
+    old_deadline = t.deadline
     for k, val in patch.items():
         setattr(t, k, val)
-    if t.assigned_to and t.assigned_to != old_assignee and t.assigned_to != u.id:
-        db.add(Notification(user_id=t.assigned_to, title="Task assigned to you", body=t.title, category="TASK", priority=t.priority))
+    assignment_changed = "assigned_to" in patch and t.assigned_to != old_assignee
+    deadline_changed = "deadline" in patch and t.deadline != old_deadline
+    if assignment_changed or deadline_changed:
+        # A changed owner/deadline starts a fresh reminder cycle.
+        db.query(TaskReminderLog).filter_by(task_id=t.id).delete(synchronize_session=False)
+    if assignment_changed and old_assignee and old_assignee != u.id:
+        notify_user(db, old_assignee, "Task reassigned", f"{t.title} is no longer assigned to you.", "TASK", "NORMAL", "/tasks")
+    if t.assigned_to and assignment_changed and t.assigned_to != u.id:
+        notify_user(db, t.assigned_to, "Task assigned to you", t.title, "TASK", t.priority, "/tasks")
+    elif t.assigned_to and deadline_changed:
+        notify_user(db, t.assigned_to, "Task deadline updated", f"{t.title} · New deadline: {t.deadline.isoformat() if t.deadline else 'Removed'}", "TASK", t.priority, "/tasks")
     sv.audit(db, u, "task.update", "task", t.id, before, patch, reason="Task edit / reassignment")
     commit(db)
     return row(t)
@@ -461,6 +494,9 @@ def set_task_status(tid: str, b: TaskStatusIn, db=Depends(get_db), u=Depends(cur
     before = {"status": t.status}
     t.status = b.status
     t.completed_at = now_if_done(b.status)
+    if t.assigned_by and t.assigned_by != u.id and b.status in {"DONE", "BLOCKED"}:
+        title = "Task completed" if b.status == "DONE" else "Task blocked"
+        notify_user(db, t.assigned_by, title, t.title, "TASK", "HIGH" if b.status == "BLOCKED" else "NORMAL", "/tasks")
     sv.audit(db, u, "task.status", "task", t.id, before, {"status": t.status})
     commit(db)
     return row(t)

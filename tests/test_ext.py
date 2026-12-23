@@ -20,8 +20,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from festops.main import app
-from festops.models import Base, Event, EventScope, EventSession, SessionLocal, User, engine, now
-from festops.models_ext import Document, EventMilestone, EventReadinessCheck, Task, Vertical
+from festops.models import Base, Event, EventScope, EventSession, Notification, SessionLocal, User, engine, now
+from festops.models_ext import Document, EventMilestone, EventReadinessCheck, Task, TaskReminderLog, Vertical
+from festops.routes_ext import run_task_notification_sweep
 from festops.security import hash_pw
 
 PW = "correct-horse-battery"
@@ -157,6 +158,36 @@ def test_task_rejects_invalid_event_and_inactive_assignee(env):
     rejected = c.post("/api/v1/tasks", json={"title":"Assign task","description":"x","assigned_to":uid}, headers=H("co"))
     assert rejected.status_code == 422
 
+
+
+def test_scheduled_task_reminders_are_push_ready_and_idempotent(env):
+    db = SessionLocal()
+    task = Task(
+        title="Test scheduled reminder", description="Reminder worker test",
+        assigned_to=env["v1"], assigned_by=env["core"], priority="HIGH",
+        status="OPEN", deadline=now() + dt.timedelta(minutes=15),
+    )
+    db.add(task); db.commit()
+    # 15-minute reminder is emitted by the scheduled worker, not by task-list reads.
+    sent = run_task_notification_sweep(db, current=now())
+    assert sent == 1
+    note = db.query(Notification).filter_by(user_id=env["v1"], title="Task deadline in 15 minutes").one()
+    assert note.category == "TASK" and note.priority == "HIGH"
+    assert db.query(TaskReminderLog).filter_by(task_id=task.id, kind="15M").count() == 1
+    assert run_task_notification_sweep(db, current=now()) == 0
+    db.close()
+
+def test_venue_request_notifies_control_room(env):
+    db = SessionLocal()
+    before = db.query(Notification).filter_by(user_id=env["dep"], category="DISPATCH").count()
+    response = c.post("/api/v1/dispatch/requests", json={
+        "event_id": env["e1"], "venue": "Main court", "title": "Test venue request",
+        "description": "Need two tables at the main court", "priority": "HIGH", "due_minutes": 30
+    }, headers=H("core"))
+    assert response.status_code == 201
+    after = db.query(Notification).filter_by(user_id=env["dep"], category="DISPATCH").count()
+    assert after == before + 1
+    db.close()
 
 # ---------------- Readiness Tracker ----------------
 

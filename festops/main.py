@@ -15,9 +15,10 @@ from .importer import run_import
 from .models import Attachment, Audit, Duty, ImportJob, ensure_schema, Escalation, Event, EventScope, EventSession, Issue, IssueHistory, Notification, User, engine, now, utc, PushSubscription, Announcement, DutyReminderLog, AnnouncementRecipient, AnnouncementPermission
 from .security import GLOBAL, MANAGE, PROD, RANK, check_event, check_pw, current_user, get_db, hash_pw, make_token, require, visible_events
 from .models_ext import Document, DocumentVersion, EventMilestone, EventReadinessCheck, Participant, Task, TaskComment, TaskDependency, Team, Vertical, Winner, VerticalMember, EventAssignment  # register extension tables
-from .routes_ext import api_ext
+from .routes_ext import api_ext, run_task_notification_sweep
 from .routes_inventory import router as inventory_router
-from .routes_dispatch import router as dispatch_router
+from .routes_dispatch import router as dispatch_router, run_sla_sweep as run_dispatch_sla_sweep
+from .notification_service import send_web_push as deliver_web_push, notify_user
 
 @asynccontextmanager
 async def lifespan(_):
@@ -338,40 +339,10 @@ def push_configured():
     return bool(os.getenv("VAPID_PUBLIC_KEY") and os.getenv("VAPID_PRIVATE_KEY") and os.getenv("VAPID_CLAIMS_EMAIL"))
 
 def send_web_push(db, user_id: str, title: str, body: str, url: str = "/notifications"):
-    if not push_configured():
-        return {"sent": 0, "configured": False}
-    try:
-        from pywebpush import webpush, WebPushException
-    except Exception:
-        log.exception("pywebpush package unavailable")
-        return {"sent": 0, "configured": False}
-    sent = 0
-    subs = db.query(PushSubscription).filter_by(user_id=user_id).all()
-    payload = json.dumps({"title": title, "body": body, "url": url, "icon": "/icon-192.png"})
-    for sub in subs:
-        try:
-            webpush(
-                subscription_info={"endpoint": sub.endpoint, "keys": {"p256dh": sub.p256dh, "auth": sub.auth}},
-                data=payload,
-                vapid_private_key=os.environ["VAPID_PRIVATE_KEY"],
-                vapid_claims={"sub": os.environ["VAPID_CLAIMS_EMAIL"]},
-                ttl=3600,
-            )
-            sent += 1
-        except Exception as exc:
-            status = getattr(getattr(exc, "response", None), "status_code", None)
-            if status in (404, 410):
-                db.delete(sub)
-            else:
-                log.warning("Push delivery failed for subscription %s", sub.id)
-    return {"sent": sent, "configured": True}
+    return {"sent": deliver_web_push(db, user_id, title, body, url), "configured": push_configured()}
 
 def create_user_notification(db, user_id, title, body, category="GENERAL", priority="NORMAL", url="/notifications"):
-    note = Notification(user_id=user_id, title=title, body=body, category=category, priority=priority)
-    db.add(note)
-    db.flush()
-    send_web_push(db, user_id, title, body or "", url)
-    return note
+    return notify_user(db, user_id, title, body or "", category, priority, url)
 
 @api.get("/push/public-key")
 def push_public_key(u=Depends(current_user)):
@@ -532,8 +503,11 @@ def run_notification_jobs(request: Request, db=Depends(get_db)):
             body = f"{event.name if event else 'Your event'} · {session.stage if session else 'Duty'} starts in {minutes} minutes.{venue}"
             create_user_notification(db, duty.user_id, "Upcoming duty reminder", body, "DUTY", "HIGH", f"/duties")
             db.add(DutyReminderLog(duty_id=duty.id, kind=kind)); reminder_count += 1
+    task_reminders = run_task_notification_sweep(db, current=current)
+    venue_escalations = run_dispatch_sla_sweep(db)
     commit(db)
-    return {"published_announcements": published, "duty_reminders": reminder_count}
+    return {"published_announcements": published, "duty_reminders": reminder_count,
+            "task_reminders": task_reminders, "venue_escalations": venue_escalations}
 
 @api.get("/dashboard/summary")
 def dash(db=Depends(get_db), u=Depends(current_user)): return sv.summary(db, u)

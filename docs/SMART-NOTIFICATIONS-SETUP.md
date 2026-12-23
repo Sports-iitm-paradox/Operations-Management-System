@@ -4,6 +4,9 @@
 - Web Push subscriptions using the browser Push API and VAPID (no Firebase project required).
 - Push delivery for new duty assignments, cancellations, reassignments and venue changes.
 - Duty reminders at 24 hours, 1 hour and 15 minutes before a duty, processed by an idempotent scheduled job.
+- Task assignment/reassignment and deadline-change alerts, plus scheduled 24-hour, 1-hour, 15-minute and overdue reminders with idempotent delivery.
+- Venue operations push alerts for new control-room requests, assignment, status changes, resolution, verification and SLA escalation.
+- Inventory notifications are intentionally not enabled.
 - Core/Deputy Core announcement composer with department, vertical and selected-person targeting.
 - Immediate and scheduled announcements, priority levels, notification inbox delivery and announcement history.
 - A GitHub Actions workflow that calls the scheduled job every five minutes.
@@ -81,7 +84,7 @@ Each member must enable notifications separately on each device. The app's in-ap
 1. Sign in as a Core or Deputy Core account and publish a test announcement to selected individuals (your own account is a good first test).
 2. Confirm it appears in the Notifications inbox and as a browser/mobile push on a subscribed device.
 3. Create a test duty assigned to a subscribed account and confirm the immediate assignment push.
-4. Run the GitHub Actions workflow manually and inspect its response. For a real reminder test, create a duty whose start time is within the next 5–20 minutes, then run the workflow. The job is idempotent and will not resend a reminder already logged.
+4. Run the GitHub Actions workflow manually and inspect its response. For a real reminder test, create a duty or task whose due/start time is within the next 5–20 minutes, then run the workflow. Test a venue request with a short response deadline to verify SLA escalation. The job is idempotent and will not resend a reminder already logged.
 5. Test cancellation, reassignment and venue changes.
 
 ## Important limitations and operational notes
