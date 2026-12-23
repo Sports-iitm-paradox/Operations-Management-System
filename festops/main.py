@@ -577,32 +577,36 @@ async def xlsx_body(request: Request) -> bytes:
     if data[:2] != b"PK": raise HTTPException(415, "Upload an .xlsx workbook")
     return data
 @api.post("/imports/workbook/preview")
-async def import_preview(request: Request, filename: str = "workbook.xlsx", db=Depends(get_db), u=Depends(require("import"))):
+async def import_preview(request: Request, filename: str = "workbook.xlsx", import_type: str = "combined", db=Depends(get_db), u=Depends(require("import"))):
+    if import_type not in {"combined", "roster", "issues"}: raise HTTPException(422, "Unknown import type")
     data = await xlsx_body(request); sha = hashlib.sha256(data).hexdigest()
+    job_filename = f"{import_type}:{os.path.basename(filename)[:240]}"
     def work():
-        try: rep = run_import(db, data)
+        try: rep = run_import(db, data, import_type)
         except Exception as e: db.rollback(); raise HTTPException(422, f"Could not read this workbook: {type(e).__name__}")
         db.rollback()  # preview never keeps changes
-        job = ImportJob(filename=os.path.basename(filename)[:255], sha256=sha, status="PREVIEW", user_id=u.id, report=rep); db.add(job); db.commit(); return {"job_id": job.id, "sha256": sha, "report": rep}
+        job = ImportJob(filename=job_filename, sha256=sha, status="PREVIEW", user_id=u.id, report=rep); db.add(job); db.commit(); return {"job_id": job.id, "sha256": sha, "report": rep}
     return await run_in_threadpool(work)
 @api.post("/imports/workbook/commit")
-async def import_commit(request: Request, sha256: str, filename: str = "workbook.xlsx", db=Depends(get_db), u=Depends(require("import"))):
+async def import_commit(request: Request, sha256: str, filename: str = "workbook.xlsx", import_type: str = "combined", db=Depends(get_db), u=Depends(require("import"))):
+    if import_type not in {"combined", "roster", "issues"}: raise HTTPException(422, "Unknown import type")
+    job_filename = f"{import_type}:{os.path.basename(filename)[:240]}"
     data = await xlsx_body(request)
     if hashlib.sha256(data).hexdigest() != sha256: raise HTTPException(409, "This is not the file you previewed")
     def work():
-        prior = db.query(ImportJob).filter_by(sha256=sha256, status="COMMITTED", user_id=u.id).first()
+        prior = db.query(ImportJob).filter_by(sha256=sha256, status="COMMITTED", user_id=u.id, filename=job_filename).first()
         if prior:
             # Reconcile against current state for a useful duplicate report, but never apply writes twice.
-            try: duplicate_report = run_import(db, data)
+            try: duplicate_report = run_import(db, data, import_type)
             finally: db.rollback()
             return {"job_id": prior.id, "report": duplicate_report, "already_committed": True}
-        preview = db.query(ImportJob).filter_by(sha256=sha256, status="PREVIEW", user_id=u.id).order_by(ImportJob.created_at.desc()).first()
+        preview = db.query(ImportJob).filter_by(sha256=sha256, status="PREVIEW", user_id=u.id, filename=job_filename).order_by(ImportJob.created_at.desc()).first()
         if not preview: raise HTTPException(409, "Preview this exact workbook before committing")
         try:
-            rep = run_import(db, data); preview.status="COMMITTED"; preview.report=rep; job = preview
+            rep = run_import(db, data, import_type); preview.status="COMMITTED"; preview.report=rep; job = preview
             sv.audit(db, u, "import.workbook", "import", None, None, {"file": job.filename, "new": rep["new"], "errors": len(rep["errors"])}); db.commit(); return {"job_id": job.id, "report": rep}
         except Exception:
-            db.rollback(); db.add(ImportJob(filename=os.path.basename(filename)[:255], sha256=sha256, status="FAILED", user_id=u.id)); db.commit(); raise HTTPException(500, "Import failed and was rolled back")
+            db.rollback(); db.add(ImportJob(filename=job_filename, sha256=sha256, status="FAILED", user_id=u.id)); db.commit(); raise HTTPException(500, "Import failed and was rolled back")
     return await run_in_threadpool(work)
 @api.get("/imports/{job_id}")
 def import_job(job_id: str, db=Depends(get_db), u=Depends(require("import"))): return sv.row(get_or_404(db, ImportJob, job_id))

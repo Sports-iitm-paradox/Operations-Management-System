@@ -2,7 +2,11 @@ import { useState } from "react";
 import { api, download, sendFile } from "../api";
 import { Err } from "../ui";
 
-export default function Import() {
+type ImportType = "roster" | "issues";
+
+function ImportPanel({ type, title, description, template, templateLabel, acceptLabel }: {
+  type: ImportType; title: string; description: string; template: string; templateLabel: string; acceptLabel: string;
+}) {
   const [file, setFile] = useState<File | null>(null);
   const [prev, setPrev] = useState<any>(null);
   const [done, setDone] = useState<any>(null);
@@ -15,28 +19,25 @@ export default function Import() {
     setBusy(true);
     try {
       const name = encodeURIComponent(file.name);
+      const scope = `import_type=${type}`;
       if (kind === "preview") {
         setDone(null);
-        setPrev(await sendFile(`/imports/workbook/preview?filename=${name}`, file));
+        setPrev(await sendFile(`/imports/workbook/preview?filename=${name}&${scope}`, file));
       } else {
-        setDone(
-          await sendFile(
-            `/imports/workbook/commit?filename=${name}&sha256=${prev.sha256}`,
-            file
-          )
-        );
+        setDone(await sendFile(`/imports/workbook/commit?filename=${name}&${scope}&sha256=${prev.sha256}`, file));
         setPrev(null);
       }
     } catch (e) {
       setErr(e);
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
-  const R = (r: any, id: string) => (
+  const report = (r: any, id: string) => (
     <div className="card" style={{ padding: "18px" }}>
       <div className="metric-grid">
-        {Object.entries(r.new).map(([k, v]) => (
+        {Object.entries(r.new).filter(([key]) => type === "issues" ? key === "issues" : key !== "issues").map(([k, v]) => (
           <div className="metric-card" key={k}>
             <span className="metric-card-num">{v as number}</span>
             <span className="metric-card-label">new {k}</span>
@@ -44,100 +45,46 @@ export default function Import() {
         ))}
       </div>
       <p className="mu small" style={{ marginTop: 8 }}>
-        Already in the system and skipped:{" "}
-        {Object.entries(r.existing)
-          .map(([k, v]) => `${v} ${k}`)
-          .join(", ")}
+        Already in the system and skipped: {Object.entries(r.existing)
+          .filter(([key]) => type === "issues" ? key === "issues" : key !== "issues")
+          .map(([k, v]) => `${v} ${k}`).join(", ") || "none"}
       </p>
-      {r.errors.length > 0 && (
-        <>
-          <p className="err">{r.errors.length} rows need attention and will be left out:</p>
-          {r.errors.slice(0, 20).map((e: any, i: number) => (
-            <div className="tl" key={i}>
-              <b>
-                {e.sheet} row {e.row}
-              </b>{" "}
-              {e.message}
-            </div>
-          ))}
-        </>
-      )}
-      {r.warnings.length > 0 && (
-        <p className="mu small">
-          {r.warnings.length} warnings, for example: {r.warnings[0]}
-        </p>
-      )}
-      {(r.errors.length > 0 || r.warnings.length > 0) && (
-        <button
-          className="link"
-          onClick={() => download(`/imports/${id}/errors`, "import-problems.csv")}
-        >
-          Download row-level problem report
-        </button>
-      )}
+      {r.errors.length > 0 && <>
+        <p className="err">{r.errors.length} rows need attention and will be left out:</p>
+        {r.errors.slice(0, 20).map((e: any, i: number) => <div className="tl" key={i}><b>{e.sheet} row {e.row}</b> {e.message}</div>)}
+      </>}
+      {r.warnings.length > 0 && <p className="mu small">{r.warnings.length} warnings, for example: {r.warnings[0]}</p>}
+      {(r.errors.length > 0 || r.warnings.length > 0) && <button className="link" onClick={() => download(`/imports/${id}/errors`, "import-problems.csv")}>Download row-level problem report</button>}
     </div>
   );
 
-  return (
-    <>
-      <div className="cal-title-section">
-        <h1>Import workbook</h1>
-        <div className="cal-title-sub">
-          Load your existing duty roster Excel workbook with validation and dry-run preview
-        </div>
+  return <section className="card" style={{ padding: 18, marginBottom: 18 }}>
+    <div className="row-between" style={{ alignItems: "flex-start", gap: 16 }}>
+      <div>
+        <h2 style={{ marginTop: 0 }}>{title}</h2>
+        <p className="mu small">{description}</p>
       </div>
+      <a className="link" href={template} download>{templateLabel}</a>
+    </div>
+    <p className="mu small" style={{ margin: "12px 0" }}>Your existing records will remain unchanged. Review the import preview before confirming.</p>
+    <label className="small" style={{ display: "block", marginBottom: 6 }}>{acceptLabel}</label>
+    <input type="file" accept=".xlsx" onChange={e => { setFile(e.target.files?.[0] || null); setPrev(null); setDone(null); setErr(null); }} aria-label={`${title} Excel workbook`} />
+    <Err e={err} />
+    <button className="btn block" disabled={!file || busy} onClick={() => run("preview")}>
+      {busy && !prev ? "Reading workbook..." : "Preview import"}
+    </button>
+    {prev && <div style={{ marginTop: 16 }}><h3>Preview</h3>{report(prev.report, prev.job_id)}<button className="btn block ok" disabled={busy} onClick={() => run("commit")}>Confirm and import</button></div>}
+    {done && <div style={{ marginTop: 16 }}><h3>Import complete</h3>{report(done.report, done.job_id)}<p className="ok-t" style={{ marginTop: 12 }}>{type === "roster" ? "Duty roster import completed. Open Team to review imported members." : "Issue log import completed. Open Issues to review imported records."}</p></div>}
+  </section>;
+}
 
-      <div className="card" style={{ padding: "18px" }}>
-        <p className="mu" style={{ fontSize: 13, marginBottom: 14 }}>
-          Nothing is saved until you review the preview and confirm. Existing records are
-          never overwritten. The Online Duty Roster sheet includes a Venue column for the exact duty location.
-        </p>
-        <p className="small" style={{margin:"0 0 12px"}}>
-          <a className="link" href="/duty-roster-import-sample.xlsx" download>Download updated duty roster import sample workbook</a>
-        </p>
-        <input
-          type="file"
-          accept=".xlsx"
-          onChange={(e) => {
-            setFile(e.target.files?.[0] || null);
-            setPrev(null);
-            setDone(null);
-          }}
-          aria-label="Workbook file"
-        />
-        <Err e={err} />
-        <button
-          className="btn block"
-          disabled={!file || busy}
-          onClick={() => run("preview")}
-        >
-          {busy && !prev ? "Reading workbook..." : "Preview import"}
-        </button>
-      </div>
-
-      {prev && (
-        <>
-          <h3>Preview</h3>
-          {R(prev.report, prev.job_id)}
-          <button
-            className="btn block ok"
-            disabled={busy}
-            onClick={() => run("commit")}
-          >
-            Confirm and import
-          </button>
-        </>
-      )}
-
-      {done && (
-        <>
-          <h3>Imported</h3>
-          {R(done.report, done.job_id)}
-          <p className="ok-t" style={{ marginTop: 12 }}>
-            Done. Open Team to give imported members an email and password.
-          </p>
-        </>
-      )}
-    </>
-  );
+export default function Import() {
+  return <>
+    <div className="cal-title-section">
+      <h1>Import data</h1>
+      <div className="cal-title-sub">Import duty assignments and historical issue records independently, with a preview before saving.</div>
+    </div>
+    <ImportPanel type="roster" title="Duty Roster Import" description="Import members, event sessions, venues and duty assignments. This import does not read or modify issue records." template="/duty-roster-import-sample.xlsx" templateLabel="Download Duty Roster Import Template (.xlsx)" acceptLabel="Select duty roster workbook (.xlsx)" />
+    <ImportPanel type="issues" title="Issue Log Import" description="Import historical issue records separately. Events referenced in the workbook must already exist in Sports OMS. This import does not read or modify members or duty assignments." template="/issue-log-import-sample.xlsx" templateLabel="Download Issue Log Import Template (.xlsx)" acceptLabel="Select issue log workbook (.xlsx)" />
+  </>;
 }

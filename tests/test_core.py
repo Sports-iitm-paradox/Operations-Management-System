@@ -158,3 +158,23 @@ def test_audit_log_listing(env):
     d = c.get("/api/v1/audit-logs?action=duty", headers=H("dep")).json()
     assert d["total"] >= 3 and all(x["action"].startswith("duty") for x in d["items"]) and d["items"][0]["actor_name"]
     assert c.get("/api/v1/audit-logs", headers=H("co")).status_code == 403
+
+def test_roster_and_issue_imports_are_independent(env):
+    from openpyxl import Workbook
+    import io
+    headers = ["Event ID", "Event Name", "Stage", "Date", "Start", "End", "Venue", "Sports POC", "Backup Support", "Coordinator"]
+    wb = Workbook(); ws = wb.active; ws.title = "Online Duty Roster"; ws.append(headers)
+    ws.append(["SEP-1", "Separate Import Event", "Final", 46310, 0.4, 0.5, "Main Ground", "v1", "-", "-"])
+    members = wb.create_sheet("Member Directory"); members.append(["Email", "Name", "Role", "Vertical", "Reports To", "Phone"])
+    members.append(["v1@t.invalid", "v1", "Volunteer", "Cricket", "-", ""])
+    buf = io.BytesIO(); wb.save(buf)
+    roster = c.post("/api/v1/imports/workbook/preview?import_type=roster", content=buf.getvalue(), headers=H("core")).json()
+    assert roster["report"]["new"]["duties"] == 1 and roster["report"]["new"]["issues"] == 0
+
+    iw = Workbook(); issue = iw.active; issue.title = "Issue Log"
+    issue.append(["ID", "Date", "Time", "Event", "Stage", "Sev", "Issue", "Owner", "Status", "Resolution", "Closed"])
+    issue.append(["ISS-SEP-1", "23-01-2027", 0.4, "One", "Final", "HIGH", "Scoreboard issue", "v1", "Open", "", ""])
+    ib = io.BytesIO(); iw.save(ib)
+    issues = c.post("/api/v1/imports/workbook/preview?import_type=issues", content=ib.getvalue(), headers=H("core")).json()
+    assert issues["report"]["new"]["issues"] == 1
+    assert issues["report"]["new"]["duties"] == 0 and issues["report"]["new"]["sessions"] == 0
