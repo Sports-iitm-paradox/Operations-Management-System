@@ -43,7 +43,7 @@ class EventScope(Base):
 class EventSession(Base):
     __tablename__ = "event_sessions"
     id: Mapped[str] = PK(); event_id: Mapped[str] = FK("events.id", index=True); stage: Mapped[str] = S(120)
-    starts_at = D(nullable=False); ends_at = D(nullable=False); status: Mapped[str] = S(20, default="SCHEDULED")
+    starts_at = D(nullable=False); ends_at = D(nullable=False); venue: Mapped[str | None] = S(200, nullable=True); status: Mapped[str] = S(20, default="SCHEDULED")
     __table_args__ = (CheckConstraint("ends_at > starts_at", name="ck_session_time"), UniqueConstraint("event_id", "stage", "starts_at"))
 
 class Duty(Base):

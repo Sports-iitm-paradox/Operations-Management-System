@@ -52,7 +52,7 @@ async def _x(request, e):
 class LoginIn(BaseModel): email: str; password: str
 class UserIn(BaseModel): email: str = Field(pattern=r"^[^@\s]+@[^@\s]+$"); name: str = Field(min_length=1); phone: str | None = None; role: str; password: str = Field(min_length=12); reports_to_id: str | None = None
 class EventIn(BaseModel): code: str = Field(min_length=1, max_length=40); name: str = Field(min_length=1); department: str | None = None; meet_url: str | None = None; stream_url: str | None = None
-class SessionIn(BaseModel): stage: str = Field(min_length=1); starts_at: dt.datetime; ends_at: dt.datetime
+class SessionIn(BaseModel): stage: str = Field(min_length=1); starts_at: dt.datetime; ends_at: dt.datetime; venue: str | None = Field(default=None, max_length=200)
 class DutyIn(BaseModel): session_id: str; user_id: str; kind: Literal["POC", "BACKUP", "COORDINATOR"]; override_reason: str | None = None
 class IssueIn(BaseModel): title: str = Field(min_length=3, max_length=250); description: str = Field(min_length=1); event_id: str; session_id: str | None = None; category: str = "Other"; severity: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 class TransIn(BaseModel): to: str; note: str | None = None
@@ -147,7 +147,7 @@ def sessions(eid: str, db=Depends(get_db), u=Depends(current_user)):
 def create_session(eid: str, b: SessionIn, db=Depends(get_db), u=Depends(require("event.write"))):
     get_or_404(db, Event, eid)
     if utc(b.ends_at) <= utc(b.starts_at): raise HTTPException(422, "ends_at must be after starts_at")
-    s = EventSession(event_id=eid, stage=b.stage, starts_at=utc(b.starts_at), ends_at=utc(b.ends_at)); db.add(s); db.flush()
+    s = EventSession(event_id=eid, stage=b.stage, starts_at=utc(b.starts_at), ends_at=utc(b.ends_at), venue=(b.venue or "").strip() or None); db.add(s); db.flush()
     sv.audit(db, u, "session.create", "session", s.id, None, {"stage": b.stage}); commit(db); return sv.row(s)
 
 # ---------- duties ----------
@@ -158,7 +158,7 @@ def own_duty(db, u, did):
 @api.get("/duties/my-duties")
 def my_duties(db=Depends(get_db), u=Depends(current_user)):
     rows = db.query(Duty, EventSession, Event).join(EventSession, EventSession.id == Duty.session_id).join(Event, Event.id == EventSession.event_id).filter(Duty.user_id == u.id).order_by(Duty.starts_at).limit(500).all()
-    return [{**sv.duty_view(d), "stage": s_.stage, "event_name": e_.name, "meet_url": e_.meet_url, "stream_url": e_.stream_url} for d, s_, e_ in rows]
+    return [{**sv.duty_view(d), "stage": s_.stage, "venue": s_.venue, "event_name": e_.name, "meet_url": e_.meet_url, "stream_url": e_.stream_url} for d, s_, e_ in rows]
 @api.get("/duties/coverage")
 def coverage(session_id: str, db=Depends(get_db), u=Depends(current_user)):
     s = get_or_404(db, EventSession, session_id); check_event(db, u, s.event_id)
@@ -172,7 +172,10 @@ def duties(session_id: str | None = None, user_id: str | None = None, limit: int
     elif v is not None: q = q.filter(EventSession.event_id.in_(v))
     if session_id: q = q.filter(Duty.session_id == session_id)
     if user_id: q = q.filter(Duty.user_id == user_id)
-    return [sv.duty_view(d) for d in page(q, limit, offset)]
+    items = page(q, limit, offset)
+    session_ids = {d.session_id for d in items}
+    venues = {x.id: x.venue for x in db.query(EventSession).filter(EventSession.id.in_(session_ids)).all()} if session_ids else {}
+    return [{**sv.duty_view(d), "venue": venues.get(d.session_id)} for d in items]
 @api.post("/duties", status_code=201)
 def assign(b: DutyIn, db=Depends(get_db), u=Depends(require("duty.assign"))):
     s = get_or_404(db, EventSession, b.session_id); x = get_or_404(db, User, b.user_id)
@@ -417,6 +420,7 @@ class DutyPatch(BaseModel):
     kind: Literal["POC", "BACKUP", "COORDINATOR"] | None = None
     starts_at: dt.datetime | None = None
     ends_at: dt.datetime | None = None
+    venue: str | None = Field(default=None, max_length=200)
     reason: str = Field(min_length=3)
 
 @api.patch("/duties/{did}")
@@ -430,9 +434,11 @@ def patch_duty(did: str, b: DutyPatch, db=Depends(get_db), u=Depends(require("du
     if end <= start: raise HTTPException(422, "Duty end must be after start")
     clashes = sv.conflicts(db, user_id, start, end, exclude=d.id)
     if clashes: raise HTTPException(409, {"message":"Scheduling conflict", "conflicts":[sv.row(c) for c in clashes]})
-    before = {"user_id":d.user_id,"kind":d.kind,"starts_at":str(d.starts_at),"ends_at":str(d.ends_at)}
+    session = get_or_404(db, EventSession, d.session_id)
+    before = {"user_id":d.user_id,"kind":d.kind,"starts_at":str(d.starts_at),"ends_at":str(d.ends_at),"venue":session.venue}
     d.user_id=user_id; d.kind=data.get("kind",d.kind); d.starts_at=start; d.ends_at=end
-    sv.audit(db,u,"duty.update","duty",d.id,before,{"user_id":d.user_id,"kind":d.kind,"starts_at":str(start),"ends_at":str(end)},reason)
+    if "venue" in data: session.venue = (data["venue"] or "").strip() or None
+    sv.audit(db,u,"duty.update","duty",d.id,before,{"user_id":d.user_id,"kind":d.kind,"starts_at":str(start),"ends_at":str(end),"venue":session.venue},reason)
     commit(db); return sv.duty_view(d)
 
 @api.delete("/duties/{did}")

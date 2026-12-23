@@ -90,7 +90,10 @@ export default function Import() {
       <div className="card" style={{ padding: "18px" }}>
         <p className="mu" style={{ fontSize: 13, marginBottom: 14 }}>
           Nothing is saved until you review the preview and confirm. Existing records are
-          never overwritten.
+          never overwritten. The Online Duty Roster sheet includes a Venue column for the exact duty location.
+        </p>
+        <p className="small" style={{margin:"0 0 12px"}}>
+          <a className="link" href="/duty-roster-import-sample.xlsx" download>Download updated duty roster import sample workbook</a>
         </p>
         <input
           type="file"

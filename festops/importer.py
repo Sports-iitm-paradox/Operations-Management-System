@@ -54,8 +54,11 @@ def run_import(db, data: bytes) -> dict:
         code = str(r[head["Event ID"]]).strip(); e = db.query(Event).filter_by(code=code).first()
         if not e: e = Event(code=code, name=str(r[head["Event Name"]]).strip(), status="PUBLISHED"); db.add(e); db.flush(); rep["new"]["events"] += 1
         stage = str(r[head["Stage"]] or "Main").strip(); s = db.query(EventSession).filter_by(event_id=e.id, stage=stage, starts_at=st).first()
+        venue_i = head.get("Venue")
+        venue = str(r[venue_i]).strip() if venue_i is not None and r[venue_i] else None
         if s: rep["existing"]["sessions"] += 1
-        else: s = EventSession(event_id=e.id, stage=stage, starts_at=st, ends_at=en); db.add(s); db.flush(); rep["new"]["sessions"] += 1
+        else: s = EventSession(event_id=e.id, stage=stage, starts_at=st, ends_at=en, venue=venue); db.add(s); db.flush(); rep["new"]["sessions"] += 1
+        if venue and not s.venue: s.venue = venue
         for col, kind in (("Sports POC", "POC"), ("Backup Support", "BACKUP"), ("Coordinator", "COORDINATOR")):
             x = person(r[head[col]], "Online Duty Roster", n)
             if not x: continue

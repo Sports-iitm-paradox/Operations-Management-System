@@ -836,7 +836,7 @@ export default function Calendar() {
                       <Chip v={roleBadge} />
                       <div className="timeline-location">
                         <Icon n="pin" s={14} />
-                        <span>{s.location || (s.meet_url ? "Online" : "Location not set")}</span>
+                        <span>{s.venue || s.location || (s.meet_url ? "Online" : "Venue not set")}</span>
                       </div>
                     </div>
                   </div>
