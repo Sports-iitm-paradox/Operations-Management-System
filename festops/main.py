@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from . import exporting as ex, services as sv
 from .importer import run_import
-from .models import Attachment, Audit, Duty, ImportJob, ensure_schema, Escalation, Event, EventScope, EventSession, Issue, IssueHistory, Notification, User, engine, now, utc
+from .models import Attachment, Audit, Duty, ImportJob, ensure_schema, Escalation, Event, EventScope, EventSession, Issue, IssueHistory, Notification, User, engine, now, utc, PushSubscription, Announcement, DutyReminderLog, AnnouncementRecipient
 from .security import GLOBAL, MANAGE, PROD, RANK, check_event, check_pw, current_user, get_db, hash_pw, make_token, require, visible_events
 from .models_ext import Document, DocumentVersion, EventMilestone, EventReadinessCheck, Participant, Task, TaskComment, TaskDependency, Team, Vertical, Winner, VerticalMember, EventAssignment  # register extension tables
 from .routes_ext import api_ext
@@ -49,6 +49,17 @@ async def _x(request, e):
     log.exception("Unhandled request failure rid=%s path=%s", rid, request.url.path)
     return err(500, "internal_error", f"The server could not complete this request. Reference: {rid}")
 
+class PushSubscriptionIn(BaseModel):
+    endpoint: str = Field(min_length=20, max_length=2000)
+    keys: dict
+class AnnouncementIn(BaseModel):
+    title: str = Field(min_length=3, max_length=200)
+    body: str = Field(min_length=3, max_length=4000)
+    audience: Literal["DEPARTMENT", "VERTICAL", "INDIVIDUALS"]
+    vertical_id: str | None = None
+    user_ids: list[str] = Field(default_factory=list)
+    priority: Literal["LOW", "NORMAL", "HIGH", "CRITICAL"] = "NORMAL"
+    scheduled_at: dt.datetime | None = None
 class LoginIn(BaseModel): email: str; password: str
 class UserIn(BaseModel): email: str = Field(pattern=r"^[^@\s]+@[^@\s]+$"); name: str = Field(min_length=1); phone: str | None = None; role: str; password: str = Field(min_length=12); reports_to_id: str | None = None
 class EventIn(BaseModel): code: str = Field(min_length=1, max_length=40); name: str = Field(min_length=1); department: str | None = None; meet_url: str | None = None; stream_url: str | None = None
@@ -186,7 +197,7 @@ def assign(b: DutyIn, db=Depends(get_db), u=Depends(require("duty.assign"))):
             raise HTTPException(409, {"message": "Scheduling conflict", "conflicts": [sv.row(c) for c in clash]})
         sv.audit(db, u, "duty.override", "duty", None, None, {"user": x.id, "conflicts": [c.id for c in clash]}, b.override_reason)
     d = Duty(session_id=s.id, user_id=x.id, kind=b.kind, starts_at=s.starts_at, ends_at=s.ends_at, assigned_by=u.id)
-    db.add(d); db.flush(); sv.audit(db, u, "duty.assign", "duty", d.id, None, {"user": x.id, "kind": b.kind}); db.add(Notification(user_id=x.id, title="New duty assigned", body=f"{b.kind} for {s.stage}"))
+    db.add(d); db.flush(); sv.audit(db, u, "duty.assign", "duty", d.id, None, {"user": x.id, "kind": b.kind}); create_user_notification(db, x.id, "New duty assigned", f"{b.kind} for {s.stage}" + (f" · Venue: {s.venue}" if s.venue else ""), "DUTY", "HIGH", "/duties")
     commit(db); return sv.duty_view(d)
 @api.post("/duties/{did}/acknowledge")
 def acknowledge(did: str, db=Depends(get_db), u=Depends(current_user)):
@@ -321,6 +332,157 @@ def read(nid: str, db=Depends(get_db), u=Depends(current_user)):
     n = get_or_404(db, Notification, nid)
     if n.user_id != u.id: raise HTTPException(404, "Not found")
     n.read_at = n.read_at or now(); commit(db); return sv.row(n)
+
+# ---------- mobile push and announcements ----------
+def push_configured():
+    return bool(os.getenv("VAPID_PUBLIC_KEY") and os.getenv("VAPID_PRIVATE_KEY") and os.getenv("VAPID_CLAIMS_EMAIL"))
+
+def send_web_push(db, user_id: str, title: str, body: str, url: str = "/notifications"):
+    if not push_configured():
+        return {"sent": 0, "configured": False}
+    try:
+        from pywebpush import webpush, WebPushException
+    except Exception:
+        log.exception("pywebpush package unavailable")
+        return {"sent": 0, "configured": False}
+    sent = 0
+    subs = db.query(PushSubscription).filter_by(user_id=user_id).all()
+    payload = json.dumps({"title": title, "body": body, "url": url, "icon": "/icon-192.png"})
+    for sub in subs:
+        try:
+            webpush(
+                subscription_info={"endpoint": sub.endpoint, "keys": {"p256dh": sub.p256dh, "auth": sub.auth}},
+                data=payload,
+                vapid_private_key=os.environ["VAPID_PRIVATE_KEY"],
+                vapid_claims={"sub": os.environ["VAPID_CLAIMS_EMAIL"]},
+                ttl=3600,
+            )
+            sent += 1
+        except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status in (404, 410):
+                db.delete(sub)
+            else:
+                log.warning("Push delivery failed for subscription %s", sub.id)
+    return {"sent": sent, "configured": True}
+
+def create_user_notification(db, user_id, title, body, category="GENERAL", priority="NORMAL", url="/notifications"):
+    note = Notification(user_id=user_id, title=title, body=body, category=category, priority=priority)
+    db.add(note)
+    db.flush()
+    send_web_push(db, user_id, title, body or "", url)
+    return note
+
+@api.get("/push/public-key")
+def push_public_key(u=Depends(current_user)):
+    return {"public_key": os.getenv("VAPID_PUBLIC_KEY", ""), "configured": push_configured()}
+
+@api.post("/push/subscribe")
+def push_subscribe(b: PushSubscriptionIn, db=Depends(get_db), u=Depends(current_user)):
+    keys = b.keys or {}
+    if not keys.get("p256dh") or not keys.get("auth"):
+        raise HTTPException(422, "The browser did not provide valid push encryption keys")
+    row = db.query(PushSubscription).filter_by(endpoint=b.endpoint).first()
+    if row:
+        if row.user_id != u.id:
+            row.user_id = u.id
+        row.p256dh, row.auth = keys["p256dh"], keys["auth"]
+        row.user_agent = "web"
+        row.updated_at = now()
+    else:
+        row = PushSubscription(user_id=u.id, endpoint=b.endpoint, p256dh=keys["p256dh"], auth=keys["auth"], user_agent="web")
+        db.add(row)
+    commit(db)
+    return {"ok": True, "message": "This device is registered for push notifications."}
+
+@api.delete("/push/subscribe")
+def push_unsubscribe(b: PushSubscriptionIn, db=Depends(get_db), u=Depends(current_user)):
+    row = db.query(PushSubscription).filter_by(endpoint=b.endpoint, user_id=u.id).first()
+    if row: db.delete(row); commit(db)
+    return {"ok": True}
+
+def announcement_recipients(db, b):
+    if b.audience == "DEPARTMENT":
+        return [x.id for x in db.query(User).filter_by(active=True).all()]
+    if b.audience == "VERTICAL":
+        if not b.vertical_id: raise HTTPException(422, "Choose a vertical")
+        if not db.get(Vertical, b.vertical_id): raise HTTPException(404, "Vertical not found")
+        return [r[0] for r in db.query(VerticalMember.user_id).join(User, User.id == VerticalMember.user_id).filter(VerticalMember.vertical_id == b.vertical_id, User.active == True).all()]
+    ids = list(dict.fromkeys(b.user_ids))
+    if not ids: raise HTTPException(422, "Select at least one person")
+    found = {x.id for x in db.query(User).filter(User.id.in_(ids), User.active == True).all()}
+    if found != set(ids): raise HTTPException(422, "One or more selected members are inactive or unavailable")
+    return ids
+
+def publish_announcement(db, a):
+    if a.published_at: return 0
+    recipients = []
+    if a.audience == "DEPARTMENT":
+        recipients = [r[0] for r in db.query(User.id).filter_by(active=True).all()]
+    elif a.audience == "VERTICAL":
+        recipients = [r[0] for r in db.query(VerticalMember.user_id).join(User, User.id == VerticalMember.user_id).filter(VerticalMember.vertical_id == a.vertical_id, User.active == True).all()]
+    elif a.audience == "INDIVIDUALS":
+        recipients = [r[0] for r in db.query(AnnouncementRecipient.user_id).filter_by(announcement_id=a.id).all()]
+    for uid in set(recipients):
+        create_user_notification(db, uid, a.title, a.body, "ANNOUNCEMENT", a.priority, f"/notifications?announcement={a.id}")
+    a.published_at = now()
+    return len(set(recipients))
+
+@api.post("/announcements", status_code=201)
+def create_announcement(b: AnnouncementIn, db=Depends(get_db), u=Depends(current_user)):
+    if u.role not in {"CORE", "DEPUTY_CORE"}: raise HTTPException(403, "Only Core and Deputy Core can publish announcements")
+    recipients = announcement_recipients(db, b)
+    scheduled = utc(b.scheduled_at) if b.scheduled_at else None
+    if scheduled and scheduled <= now(): raise HTTPException(422, "Scheduled time must be in the future")
+    a = Announcement(title=b.title.strip(), body=b.body.strip(), audience=b.audience, vertical_id=b.vertical_id if b.audience == "VERTICAL" else None, priority=b.priority, created_by=u.id, scheduled_at=scheduled)
+    db.add(a); db.flush()
+    if b.audience == "INDIVIDUALS":
+        for uid in recipients: db.add(AnnouncementRecipient(announcement_id=a.id, user_id=uid))
+    count = 0
+    if not scheduled: count = publish_announcement(db, a)
+    sv.audit(db, u, "announcement.create", "announcement", a.id, None, {"audience": a.audience, "recipients": len(recipients), "scheduled": bool(scheduled)})
+    commit(db)
+    return {"id": a.id, "title": a.title, "audience": a.audience, "priority": a.priority, "scheduled_at": a.scheduled_at, "published_at": a.published_at, "recipient_count": len(recipients), "notified_count": count}
+
+@api.get("/announcements")
+def list_announcements(db=Depends(get_db), u=Depends(current_user)):
+    if u.role in {"CORE", "DEPUTY_CORE"}:
+        rows = db.query(Announcement).order_by(Announcement.created_at.desc()).limit(100).all()
+    else:
+        vertical_ids = [r[0] for r in db.query(VerticalMember.vertical_id).filter_by(user_id=u.id).all()]
+        rows = db.query(Announcement).filter(
+            Announcement.published_at.isnot(None),
+            ((Announcement.audience == "DEPARTMENT") |
+             ((Announcement.audience == "VERTICAL") & Announcement.vertical_id.in_(vertical_ids)) |
+             ((Announcement.audience == "INDIVIDUALS") & Announcement.id.in_(db.query(AnnouncementRecipient.announcement_id).filter_by(user_id=u.id))))
+        ).order_by(Announcement.published_at.desc()).limit(100).all()
+    return [{"id": a.id, "title": a.title, "body": a.body, "audience": a.audience, "priority": a.priority, "scheduled_at": a.scheduled_at, "published_at": a.published_at, "created_at": a.created_at} for a in rows]
+
+@api.post("/internal/notification-jobs")
+def run_notification_jobs(request: Request, db=Depends(get_db)):
+    secret = os.getenv("CRON_SECRET")
+    if not secret or request.headers.get("x-cron-secret") != secret:
+        raise HTTPException(401, "Not authorized")
+    published = 0
+    due_announcements = db.query(Announcement).filter(Announcement.published_at.is_(None), Announcement.scheduled_at.isnot(None), Announcement.scheduled_at <= now()).all()
+    for a in due_announcements: publish_announcement(db, a); published += 1
+    reminder_count = 0
+    current = now()
+    for kind, minutes, window in [("24H", 1440, 5), ("1H", 60, 5), ("15M", 15, 5)]:
+        start = current + dt.timedelta(minutes=minutes)
+        end = start + dt.timedelta(minutes=window)
+        duties = db.query(Duty).filter(Duty.status.in_(["ASSIGNED", "ACKNOWLEDGED"]), Duty.starts_at >= start, Duty.starts_at < end).all()
+        for duty in duties:
+            if db.query(DutyReminderLog).filter_by(duty_id=duty.id, kind=kind).first(): continue
+            session = db.get(EventSession, duty.session_id)
+            event = db.get(Event, session.event_id) if session else None
+            venue = f" Venue: {session.venue}." if session and session.venue else ""
+            body = f"{event.name if event else 'Your event'} · {session.stage if session else 'Duty'} starts in {minutes} minutes.{venue}"
+            create_user_notification(db, duty.user_id, "Upcoming duty reminder", body, "DUTY", "HIGH", f"/duties")
+            db.add(DutyReminderLog(duty_id=duty.id, kind=kind)); reminder_count += 1
+    commit(db)
+    return {"published_announcements": published, "duty_reminders": reminder_count}
+
 @api.get("/dashboard/summary")
 def dash(db=Depends(get_db), u=Depends(current_user)): return sv.summary(db, u)
 
@@ -439,6 +601,11 @@ def patch_duty(did: str, b: DutyPatch, db=Depends(get_db), u=Depends(require("du
     d.user_id=user_id; d.kind=data.get("kind",d.kind); d.starts_at=start; d.ends_at=end
     if "venue" in data: session.venue = (data["venue"] or "").strip() or None
     sv.audit(db,u,"duty.update","duty",d.id,before,{"user_id":d.user_id,"kind":d.kind,"starts_at":str(start),"ends_at":str(end),"venue":session.venue},reason)
+    if before["user_id"] != d.user_id:
+        create_user_notification(db, before["user_id"], "Duty reassigned", reason, "DUTY", "HIGH", "/duties")
+        create_user_notification(db, d.user_id, "New duty assigned", f"{d.kind}" + (f" · Venue: {session.venue}" if session.venue else ""), "DUTY", "HIGH", "/duties")
+    elif before["venue"] != session.venue:
+        create_user_notification(db, d.user_id, "Duty venue updated", f"The venue is now {session.venue or 'not specified'}.", "DUTY", "HIGH", "/duties")
     commit(db); return sv.duty_view(d)
 
 @api.delete("/duties/{did}")
@@ -455,9 +622,14 @@ def patch_session(sid: str, b: SessionPatch, db=Depends(get_db), u=Depends(requi
         if k in d and d[k]: d[k] = utc(d[k])
     if utc(d.get("ends_at", s.ends_at)) <= utc(d.get("starts_at", s.starts_at)): raise HTTPException(422, "ends_at must be after starts_at")
     sv.audit(db, u, "session.update", "session", s.id, {k: str(getattr(s, k)) for k in d}, {k: str(v) for k, v in d.items()})
+    old_venue = s.venue
     for k, v in d.items(): setattr(s, k, v)
-    for duty in db.query(Duty).filter_by(session_id=s.id).filter(Duty.status != "CANCELLED"):  # keep duty times aligned with the session
+    active_duties = db.query(Duty).filter_by(session_id=s.id).filter(Duty.status != "CANCELLED").all()
+    for duty in active_duties:  # keep duty times aligned with the session
         duty.starts_at, duty.ends_at = s.starts_at, s.ends_at
+    if s.venue != old_venue:
+        for duty in active_duties:
+            create_user_notification(db, duty.user_id, "Duty venue updated", f"The venue for {s.stage} is now {s.venue or 'not specified'}.", "DUTY", "HIGH", "/duties")
     commit(db); return sv.row(s)
 
 @api.post("/duties/{did}/cancel")
@@ -465,7 +637,7 @@ def cancel_duty(did: str, b: ReasonIn, db=Depends(get_db), u=Depends(require("du
     d = get_or_404(db, Duty, did)
     if d.status in ("COMPLETED", "CANCELLED"): raise HTTPException(409, f"Duty is already {d.status}")
     d.status = "CANCELLED"; sv.audit(db, u, "duty.cancel", "duty", d.id, {"user": d.user_id}, None, b.reason)
-    db.add(Notification(user_id=d.user_id, title="Duty cancelled", body=b.reason)); commit(db); return sv.duty_view(d)
+    create_user_notification(db, d.user_id, "Duty cancelled", b.reason, "DUTY", "HIGH", "/duties"); commit(db); return sv.duty_view(d)
 @api.post("/duties/{did}/reassign")
 def reassign(did: str, b: ReassignIn, db=Depends(get_db), u=Depends(require("duty.assign"))):
     d = get_or_404(db, Duty, did); x = get_or_404(db, User, b.user_id)
@@ -477,7 +649,10 @@ def reassign(did: str, b: ReassignIn, db=Depends(get_db), u=Depends(require("dut
     old = d.user_id; d.status = "CANCELLED"
     n = Duty(session_id=d.session_id, user_id=x.id, kind=d.kind, starts_at=d.starts_at, ends_at=d.ends_at, assigned_by=u.id); db.add(n); db.flush()
     sv.audit(db, u, "duty.reassign", "duty", n.id, {"from": old, "old_duty": d.id}, {"to": x.id}, b.reason)
-    db.add_all([Notification(user_id=old, title="Duty reassigned", body=b.reason), Notification(user_id=x.id, title="New duty assigned", body=f"{d.kind}")]); commit(db); return sv.duty_view(n)
+    create_user_notification(db, old, "Duty reassigned", b.reason, "DUTY", "HIGH", "/duties")
+    session = db.get(EventSession, d.session_id)
+    create_user_notification(db, x.id, "New duty assigned", f"{d.kind}" + (f" · Venue: {session.venue}" if session and session.venue else ""), "DUTY", "HIGH", "/duties")
+    commit(db); return sv.duty_view(n)
 
 @api.get("/calendar")
 def calendar(start: dt.datetime, end: dt.datetime, db=Depends(get_db), u=Depends(current_user)):

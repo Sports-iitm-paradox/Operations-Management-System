@@ -24,6 +24,7 @@ const Inventory = lazy(() => import("./pages/Inventory"));
 const EventWorkspace = lazy(() => import("./pages/EventWorkspace"));
 const Documents = lazy(() => import("./pages/Documents"));
 const Notifications = lazy(() => import("./pages/Notifications"));
+const Announcements = lazy(() => import("./pages/Announcements"));
 
 function Login() {
   const [email, setE] = useState("");
@@ -161,8 +162,9 @@ const navGroups = [
   { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Who is assigned?",icon:"users"},{to:"/staffing",label:"Staff on duty",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/dispatch",label:"Venue Operations",icon:"shield"},{to:"/verticals",label:"Verticals",icon:"users"}] },
   { label: "ADMINISTRATION", items: [{to:"/team",label:"People & access",icon:"user"},{to:"/documents",label:"Document library",icon:"file"},{to:"/exports",label:"Reports & exports",icon:"file"},{to:"/audit",label:"Activity log",icon:"shield"},{to:"/import",label:"Import data",icon:"plus"},{to:"/inventory",label:"Inventory",icon:"box"}] }
 ];
-function DesktopSidebar(){return <aside className="desktop-sidebar"><div className="sidebar-brand"><span className="sidebar-mark"><BrandLogo size={28}/></span><div><b>Sports OMS</b><small>PARADOX · OPERATIONS</small></div></div>{navGroups.map(g=><div className="sidebar-group" key={g.label}><span className="sidebar-label">{g.label}</span>{g.items.map(it=><NavLink to={it.to} end={it.to==="/"} key={it.to}><Icon n={it.icon} s={18}/><span>{it.label}</span></NavLink>)}</div>)}<div className="sidebar-foot"><span className="live-dot"/> Operational workspace <small>Sports Department</small></div></aside>}
+function DesktopSidebar(){const me=useMe(); const groups=navGroups.map(g=>({...g,items:[...g.items]})); if(me?.role==="CORE"||me?.role==="DEPUTY_CORE") groups[0].items.push({to:"/announcements",label:"Announcements",icon:"bell"}); return <aside className="desktop-sidebar"><div className="sidebar-brand"><span className="sidebar-mark"><BrandLogo size={28}/></span><div><b>Sports OMS</b><small>PARADOX · OPERATIONS</small></div></div>{groups.map(g=><div className="sidebar-group" key={g.label}><span className="sidebar-label">{g.label}</span>{g.items.map(it=><NavLink to={it.to} end={it.to==="/"} key={it.to}><Icon n={it.icon} s={18}/><span>{it.label}</span></NavLink>)}</div>)}<div className="sidebar-foot"><span className="live-dot"/> Operational workspace <small>Sports Department</small></div></aside>}
 function GroundQuickActions(){
+  const me=useMe();
   const [open,setOpen]=useState(false); const nav=useNavigate(); const loc=useLocation();
   const [groundMode,setGroundMode]=useState(()=>{try{return localStorage.getItem("oms-ground-mode")==="on"}catch{return false}});
   useEffect(()=>{document.documentElement.classList.toggle("ground-mode",groundMode);try{localStorage.setItem("oms-ground-mode",groundMode?"on":"off")}catch{};return()=>document.documentElement.classList.remove("ground-mode")},[groundMode]);
@@ -178,6 +180,7 @@ function GroundQuickActions(){
       <button role="menuitem" onClick={()=>go("/")}><span className="ground-action-icon">▦</span><span><b>Command Center</b><small>See the department-wide operational picture</small></span></button>
       <button role="menuitem" onClick={()=>go("/dispatch")}><span className="ground-action-icon">⌖</span><span><b>Venue Operations</b><small>Manage venue requests, dispatch and resolutions</small></span></button>
       <button role="menuitem" onClick={()=>go("/calendar")}><span className="ground-action-icon">▣</span><span><b>Today's schedule</b><small>Check what is happening and when</small></span></button>
+      {(me?.role==="CORE"||me?.role==="DEPUTY_CORE")&&<button role="menuitem" onClick={()=>go("/announcements")}><span className="ground-action-icon">!</span><span><b>Announcements</b><small>Notify the department or selected members</small></span></button>}
       <button role="menuitem" onClick={()=>go("/events")}><span className="ground-action-icon">◇</span><span><b>Events</b><small>Open events and event workspaces</small></span></button>
       <button role="menuitem" onClick={()=>go("/documents")}><span className="ground-action-icon">▤</span><span><b>Document library</b><small>Open proposals, rulebooks and event files</small></span></button>
       <button role="menuitem" onClick={()=>go("/inventory")}><span className="ground-action-icon">▤</span><span><b>Manage inventory</b><small>View stock, items and inventory activity</small></span></button>
@@ -186,7 +189,7 @@ function GroundQuickActions(){
   </div>
 }
 
-function QuickLaunch({close}:{close:()=>void}){const [q,setQ]=useState("");const items=navGroups.flatMap(g=>g.items).filter(x=>(x.label+" "+x.to).toLowerCase().includes(q.toLowerCase()));const nav=useNavigate();return <div className="command-overlay" onMouseDown={e=>e.target===e.currentTarget&&close()}><div className="command-box"><div className="command-input"><Icon n="search" s={20}/><input autoFocus placeholder="Jump to a workspace…" value={q} onChange={e=>setQ(e.target.value)}/><kbd>ESC</kbd></div>{items.map(x=><button key={x.to} onClick={()=>{nav(x.to);close()}}><Icon n={x.icon} s={18}/>{x.label}<span>{x.to}</span></button>)}<div className="command-foot">Navigate instantly · Esc to close</div></div></div>}
+function QuickLaunch({close}:{close:()=>void}){const me=useMe();const [q,setQ]=useState("");const items=[...navGroups.flatMap(g=>g.items),...((me?.role==="CORE"||me?.role==="DEPUTY_CORE")?[{to:"/announcements",label:"Announcements",icon:"bell"}]:[])].filter(x=>(x.label+" "+x.to).toLowerCase().includes(q.toLowerCase()));const nav=useNavigate();return <div className="command-overlay" onMouseDown={e=>e.target===e.currentTarget&&close()}><div className="command-box"><div className="command-input"><Icon n="search" s={20}/><input autoFocus placeholder="Jump to a workspace…" value={q} onChange={e=>setQ(e.target.value)}/><kbd>ESC</kbd></div>{items.map(x=><button key={x.to} onClick={()=>{nav(x.to);close()}}><Icon n={x.icon} s={18}/>{x.label}<span>{x.to}</span></button>)}<div className="command-foot">Navigate instantly · Esc to close</div></div></div>}
 
 export default function App() {
   const [palette,setPalette]=useState(false);
@@ -215,6 +218,7 @@ export default function App() {
                     <Route path="command-center" element={<Navigate to="/" replace />} />
                     <Route index element={<CommandCenter />} />
                     <Route path="notifications" element={<Notifications />} />
+                    <Route path="announcements" element={<Announcements />} />
                     <Route path="calendar" element={<Calendar />} />
                     <Route path="duties" element={<Duties />} />
                     <Route path="staffing" element={<Staffing />} />
@@ -230,7 +234,8 @@ export default function App() {
                     <Route path="verticals" element={<Verticals />} />
                     <Route path="exports" element={<Exports />} />
                     <Route path="audit" element={<Audit />} />
-                    <Route path="import" element={<Import />} />\n                    <Route path="inventory" element={<Inventory />} />
+                    <Route path="import" element={<Import />} />
+                    <Route path="inventory" element={<Inventory />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>
                 </Suspense>

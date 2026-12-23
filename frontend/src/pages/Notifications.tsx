@@ -6,6 +6,11 @@ import { Err, Empty, fmtDT, Icon } from "../ui";
 type Note = { id: string; title: string; body?: string | null; category?: string; priority?: string; created_at: string; read_at?: string | null };
 const categoryOf=(n:Note)=>{if(n.category&&n.category!=="GENERAL")return n.category;const text=`${n.title} ${n.body||""}`.toLowerCase();if(/task|deadline|assigned/.test(text))return "TASK";if(/inventory|asset|stock/.test(text))return "INVENTORY";if(/issue|incident/.test(text))return "ISSUE";if(/dispatch|venue/.test(text))return "DISPATCH";if(/event|readiness/.test(text))return "EVENT";return "GENERAL";};
 
+function vapidBytes(value: string) {
+  const padded = value + "=".repeat((4 - value.length % 4) % 4);
+  const raw = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
 export default function Notifications() {
   const qc = useQueryClient();
   const notes = useQuery({ queryKey: ["notes"], queryFn: () => api<Note[]>("/notifications"), refetchInterval: 15000 });
@@ -18,15 +23,36 @@ export default function Notifications() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["notes"] }),
   });
   const [category,setCategory] = useState("ALL");
+  const [pushBusy,setPushBusy] = useState(false);
+  const [pushMessage,setPushMessage] = useState("");
   const [priority,setPriority] = useState("ALL");
   const unread = notes.data?.filter(n => !n.read_at).length || 0;
   const filtered = (notes.data||[]).filter(n=>(category==="ALL"||categoryOf(n)===category)&&(priority==="ALL"||(n.priority||"NORMAL")===priority));
-  const categories=["ALL","TASK","INVENTORY","ISSUE","DISPATCH","EVENT","GENERAL"];
+  const categories=["ALL","TASK","INVENTORY","ISSUE","DISPATCH","EVENT","DUTY","ANNOUNCEMENT","GENERAL"];
+  async function enablePush() {
+    setPushBusy(true); setPushMessage("");
+    try {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) throw new Error("This browser does not support web push notifications.");
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") throw new Error("Notification permission was not granted. You can enable it in your browser settings.");
+      const config:any = await api("/push/public-key");
+      if (!config.configured || !config.public_key) throw new Error("Push notifications are not configured on the server yet. Ask the administrator to add the VAPID settings.");
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:vapidBytes(config.public_key)});
+      await api("/push/subscribe","POST",subscription.toJSON());
+      setPushMessage("This device is now registered for Sports OMS push notifications.");
+    } catch (e:any) { setPushMessage(e?.message || "Could not enable notifications."); }
+    finally { setPushBusy(false); }
+  }
   return <main className="page">
     <header className="page-head">
       <div><p className="eyebrow">PERSONAL INBOX</p><h1>Notifications</h1><p className="mu">Updates and actions related to your assigned work.</p></div>
       {unread > 0 && <button className="btn" disabled={all.isPending} onClick={() => all.mutate()}>{all.isPending ? "Updating…" : "Mark all as read"}</button>}
     </header>
+    <section className="panel" style={{padding:16,marginBottom:18}}>
+      <div className="row-between" style={{gap:12,flexWrap:"wrap"}}><div><b>Mobile and desktop notifications</b><p className="mu small" style={{margin:"4px 0 0"}}>Allow Sports OMS to notify this device even when the app is not open.</p></div><button className="btn" disabled={pushBusy} onClick={enablePush}>{pushBusy?"Setting up…":"Enable push notifications"}</button></div>
+      {pushMessage && <p className="mu small">{pushMessage}</p>}
+    </section>
     <div className="section-head"><div><h2>Recent notifications</h2><p className="mu small">{unread} unread · refreshes automatically</p></div></div>
     <div className="btns" style={{flexWrap:"wrap",marginBottom:12}}>{categories.map(c=><button key={c} className={category===c?"btn":"ghost"} onClick={()=>setCategory(c)}>{c==="ALL"?"All":c}</button>)}<select value={priority} onChange={e=>setPriority(e.target.value)}><option value="ALL">All priorities</option><option value="CRITICAL">Critical</option><option value="HIGH">High</option><option value="NORMAL">Normal</option><option value="LOW">Low</option></select></div>
     {notes.isLoading ? <div className="panel">Loading notifications…</div> : notes.isError ? <Err e={notes.error}/> : !filtered.length ? <Empty t="No notifications match these filters." icon="check"/> :

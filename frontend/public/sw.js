@@ -25,3 +25,30 @@ self.addEventListener("fetch", event => {
     })));
   }
 });
+
+self.addEventListener("push", event => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = { body: event.data?.text() || "" }; }
+  const title = data.title || "Sports OMS";
+  event.waitUntil(self.registration.showNotification(title, {
+    body: data.body || "You have a new update.",
+    icon: data.icon || "/icon-192.png",
+    badge: "/icon-192.png",
+    data: { url: data.url || "/notifications" },
+    tag: data.tag || undefined,
+    renotify: false
+  }));
+});
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || "/notifications", self.location.origin).href;
+  event.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then(list => {
+    for (const client of list) {
+      if (client.url.startsWith(self.location.origin) && "focus" in client) {
+        client.navigate(target);
+        return client.focus();
+      }
+    }
+    return clients.openWindow(target);
+  }));
+});

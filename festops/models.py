@@ -110,3 +110,48 @@ class ImportJob(Base):
 def ensure_schema():
     """SQLite (tests, local dev) is created directly. PostgreSQL is managed only by Alembic migrations."""
     if sqlite: Base.metadata.create_all(engine)
+
+
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+    id: Mapped[str] = PK()
+    user_id: Mapped[str] = FK("users.id", index=True)
+    endpoint: Mapped[str] = S(2000)
+    p256dh: Mapped[str] = S(300)
+    auth: Mapped[str] = S(200)
+    user_agent: Mapped[str | None] = S(500, nullable=True)
+    created_at = D(default=now)
+    updated_at = D(default=now)
+    __table_args__ = (UniqueConstraint("endpoint", name="uq_push_endpoint"),)
+
+
+class Announcement(Base):
+    __tablename__ = "announcements"
+    id: Mapped[str] = PK()
+    title: Mapped[str] = S(200)
+    body: Mapped[str] = S(4000)
+    audience: Mapped[str] = S(20)
+    vertical_id: Mapped[str | None] = FK("verticals.id", nullable=True)
+    priority: Mapped[str] = S(12, default="NORMAL")
+    created_by: Mapped[str] = FK("users.id")
+    scheduled_at = D(nullable=True)
+    published_at = D(nullable=True)
+    expires_at = D(nullable=True)
+    created_at = D(default=now)
+
+
+class DutyReminderLog(Base):
+    __tablename__ = "duty_reminder_logs"
+    id: Mapped[str] = PK()
+    duty_id: Mapped[str] = FK("duties.id", index=True)
+    kind: Mapped[str] = S(20)
+    sent_at = D(default=now)
+    __table_args__ = (UniqueConstraint("duty_id", "kind", name="uq_duty_reminder_once"),)
+
+
+class AnnouncementRecipient(Base):
+    __tablename__ = "announcement_recipients"
+    id: Mapped[str] = PK()
+    announcement_id: Mapped[str] = FK("announcements.id", index=True)
+    user_id: Mapped[str] = FK("users.id", index=True)
+    __table_args__ = (UniqueConstraint("announcement_id", "user_id", name="uq_announcement_recipient"),)
