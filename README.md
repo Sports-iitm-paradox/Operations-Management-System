@@ -168,3 +168,7 @@ Use a dedicated test account and run load tests against staging or during a plan
 - Keep a recent PostgreSQL backup before production migrations. Use Neon point-in-time recovery and a separate `pg_dump` backup for important release windows.
 - Review CI and staging results before promoting a deployment. Verify role and event access with representative accounts.
 - The mobile app is a companion client and does not replace the Vercel web application.
+
+### Persistent sign-in
+
+The web app stores its bearer token in browser local storage so closing/reopening the browser or installed app does not clear the session. The API token lifetime defaults to 365 days (`JWT_TTL_MIN=525600`). Signing out clears the stored token.

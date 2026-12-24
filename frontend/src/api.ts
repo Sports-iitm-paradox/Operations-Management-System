@@ -1,5 +1,24 @@
-let token = sessionStorage.getItem("fo_token") || "";
-export const setToken = (t: string) => { token = t; t ? sessionStorage.setItem("fo_token", t) : sessionStorage.removeItem("fo_token"); };
+// Persist sign-in across browser restarts and installed-PWA launches.
+// Migrate existing tab-scoped sessions without requiring another login.
+const readStoredToken = () => {
+  try {
+    const persistent = localStorage.getItem("fo_token");
+    if (persistent) return persistent;
+    const legacy = sessionStorage.getItem("fo_token") || "";
+    if (legacy) localStorage.setItem("fo_token", legacy);
+    sessionStorage.removeItem("fo_token");
+    return legacy;
+  } catch { return ""; }
+};
+let token = readStoredToken();
+export const setToken = (t: string) => {
+  token = t;
+  try {
+    if (t) localStorage.setItem("fo_token", t);
+    else localStorage.removeItem("fo_token");
+    sessionStorage.removeItem("fo_token");
+  } catch { /* Keep the in-memory session if browser storage is unavailable. */ }
+};
 export const hasToken = () => !!token;
 export class ApiError extends Error {
   constructor(public status: number, m: string, public code = "request_failed", public requestId?: string) { super(m); this.name = "ApiError"; }

@@ -25,7 +25,7 @@ def check_pw(pw: str, stored: str | None) -> bool:
     _, s, h = stored.split("$")
     return hmac.compare_digest(hashlib.scrypt(pw.encode(), salt=bytes.fromhex(s), n=2**14, r=8, p=1, dklen=32).hex(), h)
 def make_token(u: User) -> str:
-    return jwt.encode({"sub": u.id, "exp": dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=int(os.getenv("JWT_TTL_MIN", "720")))}, SECRET, algorithm="HS256")
+    return jwt.encode({"sub": u.id, "exp": dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=int(os.getenv("JWT_TTL_MIN", "525600")))}, SECRET, algorithm="HS256")
 
 def get_db():
     db = SessionLocal()
