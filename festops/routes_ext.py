@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from .models import Audit, Event, EventScope, User, Notification
 from .models_ext import (
     EventReadinessCheck, Document, DocumentVersion, Participant, Task, TaskComment, TaskDependency,
-    Team, Vertical, Winner, VerticalMember, EventAssignment, TaskTemplate, TaskRecurrence, TaskReminderLog, DocumentAttachment, EventPermissionGrant,
+    Team, Vertical, Winner, VerticalMember, EventAssignment, TaskTemplate, TaskReminderLog, DocumentAttachment, EventPermissionGrant,
 )
 from .security import MANAGE, current_user, get_db, require, visible_events
 from .services import row
@@ -92,20 +92,6 @@ class TaskTemplatePatch(BaseModel):
     event_id: str | None = None
     vertical_id: str | None = None
     deadline_days: int | None = Field(default=None, ge=0, le=365)
-
-
-class TaskRecurrenceIn(BaseModel):
-    template_id: str
-    assigned_to: str | None = None
-    interval_days: int = Field(ge=1, le=365)
-    first_run_at: dt.datetime
-
-
-class TaskRecurrencePatch(BaseModel):
-    assigned_to: str | None = None
-    interval_days: int | None = Field(default=None, ge=1, le=365)
-    next_run_at: dt.datetime | None = None
-    active: bool | None = None
 
 
 class VerticalIn(BaseModel):
@@ -323,67 +309,6 @@ def require_task_access(db, user, task):
         # Keep task ids from becoming a cross-event existence oracle.
         raise HTTPException(404, "Not found")
 
-
-def as_utc(value):
-    if value.tzinfo is None:
-        return value.replace(tzinfo=dt.timezone.utc)
-    return value.astimezone(dt.timezone.utc)
-
-
-def run_due_task_recurrences(db, current=None, batch_size=200):
-    """Materialise at most one task per due schedule, safely across workers.
-
-    A locked schedule is advanced past missed intervals in the same transaction;
-    this prevents a long outage from flooding the queue with stale duplicates.
-    The unique recurrence/occurrence index is the final idempotency guard.
-    """
-    current = as_utc(current or dt.datetime.now(dt.timezone.utc))
-    due = (db.query(TaskRecurrence)
-        .filter(TaskRecurrence.active.is_(True), TaskRecurrence.next_run_at <= current)
-        .order_by(TaskRecurrence.next_run_at)
-        .with_for_update(skip_locked=True)
-        .limit(batch_size)
-        .all())
-    created = 0
-    for recurrence in due:
-        template = db.get(TaskTemplate, recurrence.template_id)
-        if not template or not template.active:
-            recurrence.active = False
-            continue
-
-        scheduled_at = as_utc(recurrence.next_run_at)
-        assignee = db.get(User, recurrence.assigned_to) if recurrence.assigned_to else None
-        if assignee is not None and not assignee.active:
-            recurrence.active = False
-            if recurrence.created_by:
-                notify_user(db, recurrence.created_by, "Recurring task paused",
-                    f"{template.name}: the assigned team member is inactive. Choose an active assignee to resume it.",
-                    "TASK", "HIGH", "/tasks")
-            continue
-
-        deadline = (max(scheduled_at, current) + dt.timedelta(days=template.deadline_days)
-                    if template.deadline_days is not None else None)
-        task = Task(
-            title=template.title, description=template.description,
-            event_id=template.event_id, vertical_id=template.vertical_id,
-            assigned_to=recurrence.assigned_to, assigned_by=recurrence.created_by,
-            priority=template.priority, status="OPEN", deadline=deadline,
-            recurrence_id=recurrence.id, recurrence_due_at=scheduled_at,
-        )
-        db.add(task)
-        if recurrence.assigned_to:
-            notify_user(db, recurrence.assigned_to, "Recurring task created", template.title,
-                        "TASK", template.priority, "/tasks")
-
-        next_run = scheduled_at + dt.timedelta(days=recurrence.interval_days)
-        if next_run <= current:
-            missed = int((current - next_run).total_seconds() // (recurrence.interval_days * 86400)) + 1
-            next_run += dt.timedelta(days=missed * recurrence.interval_days)
-        recurrence.next_run_at = next_run
-        created += 1
-    if due:
-        db.flush()
-    return created
 
 @api_ext.get("/tasks")
 def list_tasks(
@@ -675,7 +600,7 @@ def list_task_dependencies(tid: str, db=Depends(get_db), u=Depends(current_user)
     return [task_id for task_id, predecessor in related if can_read_task(db, u, predecessor)]
 
 
-# ---------------- Task templates, recurrence and workload ----------------
+# ---------------- Task templates and workload ----------------
 
 @api_ext.get("/task-templates")
 def list_task_templates(db=Depends(get_db), u=Depends(current_user)):
@@ -743,73 +668,9 @@ def archive_task_template(template_id: str, db=Depends(get_db), u=Depends(requir
     template = get_or_404(db, TaskTemplate, template_id)
     require_template_manage(u, template)
     template.active = False
-    for schedule in db.query(TaskRecurrence).filter_by(template_id=template_id, active=True):
-        schedule.active = False
     sv.audit(db, u, "task.template.archive", "task_template", template.id, {"active": True}, {"active": False})
     commit(db)
     return {"archived": True}
-
-@api_ext.post("/task-recurrences", status_code=201)
-def create_task_recurrence(body: TaskRecurrenceIn, db=Depends(get_db), u=Depends(require("task.create"))):
-    template=get_or_404(db,TaskTemplate,body.template_id)
-    if not template.active:
-        raise HTTPException(409, "This template is archived")
-    enforce_task_assignment(db,u,body.assigned_to)
-    validate_task_refs(db,template.event_id,template.vertical_id,body.assigned_to)
-    if template.event_id:
-        from .security import check_event
-        check_event(db, u, template.event_id)
-    item=TaskRecurrence(template_id=template.id,assigned_to=body.assigned_to,interval_days=body.interval_days,
-        next_run_at=as_utc(body.first_run_at),created_by=u.id)
-    db.add(item); db.flush()
-    sv.audit(db,u,"task.recurrence.create","task_recurrence",item.id,None,{"template_id":template.id,"interval_days":body.interval_days})
-    commit(db)
-    return row(item)
-
-@api_ext.get("/task-recurrences")
-def list_task_recurrences(db=Depends(get_db), u=Depends(current_user)):
-    if u.role not in MANAGE:
-        raise HTTPException(403,"Recurring task schedules are restricted to task managers")
-    q=db.query(TaskRecurrence).order_by(TaskRecurrence.active.desc(), TaskRecurrence.next_run_at)
-    if u.role not in {"CORE", "DEPUTY_CORE"}:
-        q=q.filter(TaskRecurrence.created_by==u.id)
-    return [row(x) for x in q.all()]
-
-
-@api_ext.patch("/task-recurrences/{rid}")
-def update_task_recurrence(rid: str, body: TaskRecurrencePatch,
-                           db=Depends(get_db), u=Depends(require("task.create"))):
-    item=get_or_404(db,TaskRecurrence,rid)
-    if u.role not in {"CORE", "DEPUTY_CORE"} and item.created_by != u.id:
-        raise HTTPException(404,"Not found")
-    template=get_or_404(db,TaskTemplate,item.template_id)
-    patch=body.model_dump(exclude_unset=True)
-    if template.event_id:
-        from .security import check_event
-        check_event(db, u, template.event_id)
-    if "assigned_to" in patch:
-        enforce_task_assignment(db,u,patch["assigned_to"])
-    validate_task_refs(db,template.event_id,template.vertical_id,patch.get("assigned_to", item.assigned_to))
-    if "next_run_at" in patch:
-        if patch["next_run_at"] is None:
-            raise HTTPException(422,"The next run time cannot be empty")
-        patch["next_run_at"] = as_utc(patch["next_run_at"])
-    if patch.get("active") and not template.active:
-        raise HTTPException(409,"This schedule's template is archived")
-    for key,value in patch.items(): setattr(item,key,value)
-    sv.audit(db,u,"task.recurrence.update","task_recurrence",item.id,None,patch)
-    commit(db)
-    return row(item)
-
-@api_ext.delete("/task-recurrences/{rid}")
-def stop_task_recurrence(rid: str, db=Depends(get_db), u=Depends(require("task.create"))):
-    item=get_or_404(db,TaskRecurrence,rid)
-    if u.role not in {"CORE", "DEPUTY_CORE"} and item.created_by != u.id:
-        raise HTTPException(404,"Not found")
-    item.active=False
-    sv.audit(db,u,"task.recurrence.stop","task_recurrence",rid,{"active":True},{"active":False})
-    commit(db)
-    return {"stopped":True}
 
 @api_ext.get("/task-workload")
 def task_workload(db=Depends(get_db), u=Depends(current_user)):

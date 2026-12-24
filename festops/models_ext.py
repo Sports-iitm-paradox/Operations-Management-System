@@ -7,7 +7,6 @@ Imports the same Base/helpers from festops.models so these tables share
 the identical engine, session, and column-helper conventions as the rest
 of the schema (PK/FK/S/D helpers, now()/uid() defaults).
 """
-import datetime as dt
 from sqlalchemy import Boolean, CheckConstraint, Index, Integer, JSON, LargeBinary, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -37,8 +36,6 @@ class Task(Base):
     vertical_id: Mapped[str | None] = FK("verticals.id", nullable=True, index=True)
     assigned_to: Mapped[str | None] = FK("users.id", nullable=True, index=True)
     assigned_by: Mapped[str | None] = FK("users.id", nullable=True)
-    recurrence_id: Mapped[str | None] = FK("task_recurrences.id", nullable=True)
-    recurrence_due_at = D(nullable=True)
     priority: Mapped[str] = S(10, default="MEDIUM")
     status: Mapped[str] = S(20, default="OPEN", index=True)
     deadline = D(nullable=True)
@@ -48,7 +45,6 @@ class Task(Base):
         CheckConstraint("priority in ('LOW','MEDIUM','HIGH','CRITICAL')", name="ck_task_priority"),
         CheckConstraint("status in ('OPEN','IN_PROGRESS','BLOCKED','DONE','CANCELLED')", name="ck_task_status"),
         Index("ix_tasks_assignee_status", "assigned_to", "status"),
-        Index("uq_tasks_recurrence_occurrence", "recurrence_id", "recurrence_due_at", unique=True),
     )
 
 
@@ -96,21 +92,6 @@ class TaskTemplate(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     __table_args__ = (CheckConstraint("deadline_days IS NULL OR (deadline_days >= 0 AND deadline_days <= 365)", name="ck_task_template_deadline_days"),)
 
-
-class TaskRecurrence(Base):
-    __tablename__ = "task_recurrences"
-    id: Mapped[str] = PK()
-    template_id: Mapped[str] = FK("task_templates.id", index=True)
-    assigned_to: Mapped[str | None] = FK("users.id", nullable=True)
-    interval_days: Mapped[int] = mapped_column(Integer)
-    next_run_at = D()
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_by: Mapped[str | None] = FK("users.id", nullable=True)
-    created_at = D(default=now)
-    __table_args__ = (
-        CheckConstraint("interval_days >= 1 AND interval_days <= 365", name="ck_task_recurrence_interval"),
-        Index("ix_task_recurrences_active_next_run", "active", "next_run_at"),
-    )
 
 
 # --- Module 5: Event Readiness Tracker ------------------------------------

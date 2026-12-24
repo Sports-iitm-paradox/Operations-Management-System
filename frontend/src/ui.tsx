@@ -205,6 +205,13 @@ export const Icon = ({
           <path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" />
         </svg>
       );
+    case "box":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3z" />
+          <path d="m4.5 7.5 7.5 4 7.5-4M12 12v9" />
+        </svg>
+      );
     case "shield":
       return (
         <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">

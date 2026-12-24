@@ -18,7 +18,7 @@ The API is served under `/api/v1`. Vercel routes the frontend and API using `ver
 
 - Events, sessions, calendar, duty assignment, attendance, and staffing
 - Issues, escalations, venue dispatch, and inventory workflows
-- Task assignment, progress updates, comments, dependencies, templates, workload views, and recurring schedules
+- Task assignment, progress updates, comments, dependencies, reusable templates, and workload views
 - Event readiness checklists, documents and version history, teams, participants, and winners
 - Announcements, in-app notifications, optional web push, imports, exports, and audit history
 - Role and event-scoped access control
@@ -92,9 +92,9 @@ alembic upgrade head
 alembic current
 ```
 
-The current revision should be `0017` or later. Do not use `alembic stamp head` to repair a missing schema; it marks revisions as applied without creating their tables or columns. Back up the production database before applying migrations.
+The current revision should be `0018` or later. Do not use `alembic stamp head` to repair a missing schema; it marks revisions as applied without creating their tables or columns. Back up the production database before applying migrations.
 
-Revision `0017` adds recurring-task idempotency fields, template deadline offsets, and a scheduled-run index.
+Revision `0017` adds task-template deadline offsets. Revision `0018` removes the unused recurrence table and task linkage fields. Existing tasks remain; saved recurrence schedules are removed.
 
 ## Vercel and Neon deployment
 
@@ -120,7 +120,12 @@ GET https://YOUR-DEPLOYMENT/api/v1/jobs/escalate
 Authorization: Bearer YOUR_CRON_SECRET
 ```
 
-This job processes issue escalations and due recurring tasks. The repository does not configure a Vercel Cron job. Each due schedule creates at most one task per run and advances past missed intervals, preventing a backlog from creating a burst of stale tasks.
+This endpoint processes issue escalations. The repository does not configure a Vercel Cron job. To publish scheduled announcements, send duty and task deadline reminders, and check venue dispatch SLAs, also call the notification job every five minutes:
+
+```text
+POST https://YOUR-DEPLOYMENT/api/v1/internal/notification-jobs
+x-cron-secret: YOUR_CRON_SECRET
+```
 
 ## Testing and verification
 
