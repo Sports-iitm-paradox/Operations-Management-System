@@ -16,6 +16,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 
 from .models import Audit, Event, EventScope, User, Notification
@@ -80,6 +81,17 @@ class TaskTemplateIn(BaseModel):
     priority: Literal["LOW","MEDIUM","HIGH","CRITICAL"] = "MEDIUM"
     event_id: str | None = None
     vertical_id: str | None = None
+    deadline_days: int | None = Field(default=None, ge=0, le=365)
+
+
+class TaskTemplatePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    title: str | None = Field(default=None, min_length=3, max_length=250)
+    description: str | None = Field(default=None, max_length=10000)
+    priority: Literal["LOW","MEDIUM","HIGH","CRITICAL"] | None = None
+    event_id: str | None = None
+    vertical_id: str | None = None
+    deadline_days: int | None = Field(default=None, ge=0, le=365)
 
 
 class TaskRecurrenceIn(BaseModel):
@@ -87,6 +99,13 @@ class TaskRecurrenceIn(BaseModel):
     assigned_to: str | None = None
     interval_days: int = Field(ge=1, le=365)
     first_run_at: dt.datetime
+
+
+class TaskRecurrencePatch(BaseModel):
+    assigned_to: str | None = None
+    interval_days: int | None = Field(default=None, ge=1, le=365)
+    next_run_at: dt.datetime | None = None
+    active: bool | None = None
 
 
 class VerticalIn(BaseModel):
@@ -103,7 +122,7 @@ class VerticalPatch(BaseModel):
 
 class TaskIn(BaseModel):
     title: str = Field(min_length=3, max_length=250)
-    description: str = Field(min_length=1)
+    description: str = Field(min_length=1, max_length=10000)
     event_id: str | None = None
     vertical_id: str | None = None
     assigned_to: str | None = None
@@ -112,8 +131,8 @@ class TaskIn(BaseModel):
 
 
 class TaskPatch(BaseModel):
-    title: str | None = None
-    description: str | None = None
+    title: str | None = Field(default=None, min_length=3, max_length=250)
+    description: str | None = Field(default=None, min_length=1, max_length=10000)
     event_id: str | None = None
     vertical_id: str | None = None
     assigned_to: str | None = None
@@ -126,7 +145,7 @@ class TaskStatusIn(BaseModel):
 
 
 class TaskCommentIn(BaseModel):
-    comment: str = Field(min_length=1)
+    comment: str = Field(min_length=1, max_length=4000)
 
 
 class TaskDependencyIn(BaseModel):
@@ -286,6 +305,86 @@ def delete_event_assignment(eid: str, assignment_id: str, db=Depends(get_db), u=
 
 # ---------------- Tasks (Module 4) ----------------
 
+def can_read_task(db, user, task):
+    if user.role in {"CORE", "DEPUTY_CORE"}:
+        return True
+    if task.assigned_to == user.id or task.assigned_by == user.id:
+        return True
+    if user.role not in MANAGE:
+        return False
+    if task.event_id is None:
+        return True
+    allowed = visible_events(db, user)
+    return allowed is None or task.event_id in allowed
+
+
+def require_task_access(db, user, task):
+    if not can_read_task(db, user, task):
+        # Keep task ids from becoming a cross-event existence oracle.
+        raise HTTPException(404, "Not found")
+
+
+def as_utc(value):
+    if value.tzinfo is None:
+        return value.replace(tzinfo=dt.timezone.utc)
+    return value.astimezone(dt.timezone.utc)
+
+
+def run_due_task_recurrences(db, current=None, batch_size=200):
+    """Materialise at most one task per due schedule, safely across workers.
+
+    A locked schedule is advanced past missed intervals in the same transaction;
+    this prevents a long outage from flooding the queue with stale duplicates.
+    The unique recurrence/occurrence index is the final idempotency guard.
+    """
+    current = as_utc(current or dt.datetime.now(dt.timezone.utc))
+    due = (db.query(TaskRecurrence)
+        .filter(TaskRecurrence.active.is_(True), TaskRecurrence.next_run_at <= current)
+        .order_by(TaskRecurrence.next_run_at)
+        .with_for_update(skip_locked=True)
+        .limit(batch_size)
+        .all())
+    created = 0
+    for recurrence in due:
+        template = db.get(TaskTemplate, recurrence.template_id)
+        if not template or not template.active:
+            recurrence.active = False
+            continue
+
+        scheduled_at = as_utc(recurrence.next_run_at)
+        assignee = db.get(User, recurrence.assigned_to) if recurrence.assigned_to else None
+        if assignee is not None and not assignee.active:
+            recurrence.active = False
+            if recurrence.created_by:
+                notify_user(db, recurrence.created_by, "Recurring task paused",
+                    f"{template.name}: the assigned team member is inactive. Choose an active assignee to resume it.",
+                    "TASK", "HIGH", "/tasks")
+            continue
+
+        deadline = (max(scheduled_at, current) + dt.timedelta(days=template.deadline_days)
+                    if template.deadline_days is not None else None)
+        task = Task(
+            title=template.title, description=template.description,
+            event_id=template.event_id, vertical_id=template.vertical_id,
+            assigned_to=recurrence.assigned_to, assigned_by=recurrence.created_by,
+            priority=template.priority, status="OPEN", deadline=deadline,
+            recurrence_id=recurrence.id, recurrence_due_at=scheduled_at,
+        )
+        db.add(task)
+        if recurrence.assigned_to:
+            notify_user(db, recurrence.assigned_to, "Recurring task created", template.title,
+                        "TASK", template.priority, "/tasks")
+
+        next_run = scheduled_at + dt.timedelta(days=recurrence.interval_days)
+        if next_run <= current:
+            missed = int((current - next_run).total_seconds() // (recurrence.interval_days * 86400)) + 1
+            next_run += dt.timedelta(days=missed * recurrence.interval_days)
+        recurrence.next_run_at = next_run
+        created += 1
+    if due:
+        db.flush()
+    return created
+
 @api_ext.get("/tasks")
 def list_tasks(
     event_id: str | None = None,
@@ -296,31 +395,17 @@ def list_tasks(
     db=Depends(get_db),
     u=Depends(current_user),
 ):
-    # Materialise due recurring tasks on task-queue access. For reliable exact-time
-    # execution, the same routine should also be invoked by a scheduled worker.
-    now_utc=dt.datetime.now(dt.timezone.utc)
-    due_recurrences=db.query(TaskRecurrence).filter(TaskRecurrence.active.is_(True),TaskRecurrence.next_run_at<=now_utc).all()
-    for recurrence in due_recurrences:
-        template=db.get(TaskTemplate,recurrence.template_id)
-        if not template or not template.active:
-            recurrence.active=False
-            continue
-        task=Task(title=template.title,description=template.description,event_id=template.event_id,
-            vertical_id=template.vertical_id,assigned_to=recurrence.assigned_to,assigned_by=recurrence.created_by,
-            priority=template.priority,status="OPEN")
-        db.add(task)
-        if recurrence.assigned_to:
-            notify_user(db, recurrence.assigned_to, "Recurring task created", template.title,
-                        "TASK", template.priority, "/tasks")
-        recurrence.next_run_at=recurrence.next_run_at+dt.timedelta(days=recurrence.interval_days)
-    if due_recurrences:
-        commit(db)
     q = db.query(Task).order_by(Task.deadline.is_(None), Task.deadline)
     # Non-managers only ever see their own tasks — mirrors visible_events()'s
     # pattern of narrowing a query for lower-ranked roles rather than
     # exposing a separate "my tasks" endpoint.
-    if u.role not in MANAGE:
-        q = q.filter((Task.assigned_to == u.id) | (Task.assigned_by == u.id))
+    if u.role not in {"CORE", "DEPUTY_CORE"}:
+        own = (Task.assigned_to == u.id) | (Task.assigned_by == u.id)
+        if u.role in MANAGE:
+            allowed = visible_events(db, u) or set()
+            q = q.filter(own | Task.event_id.is_(None) | Task.event_id.in_(allowed))
+        else:
+            q = q.filter(own)
     if event_id:
         q = q.filter(Task.event_id == event_id)
     if vertical_id:
@@ -421,7 +506,12 @@ def create_task(b: TaskIn, db=Depends(get_db), u=Depends(require("task.create"))
         from .security import check_event
         check_event(db, u, b.event_id)
     enforce_task_assignment(db, u, b.assigned_to)
-    t = Task(**b.model_dump(), assigned_by=u.id, status="OPEN")
+    values = b.model_dump()
+    values["title"] = values["title"].strip()
+    values["description"] = values["description"].strip()
+    if not values["title"] or not values["description"]:
+        raise HTTPException(422, "Task title and description cannot be blank")
+    t = Task(**values, assigned_by=u.id, status="OPEN")
     db.add(t); db.flush()
     if t.assigned_to and t.assigned_to != u.id:
         notify_user(db, t.assigned_to, "Task assigned to you", t.title, "TASK", t.priority, "/tasks")
@@ -433,8 +523,7 @@ def create_task(b: TaskIn, db=Depends(get_db), u=Depends(require("task.create"))
 @api_ext.get("/tasks/{tid}")
 def get_task(tid: str, db=Depends(get_db), u=Depends(current_user)):
     t = get_or_404(db, Task, tid)
-    if u.role not in MANAGE and t.assigned_to != u.id and t.assigned_by != u.id:
-        raise HTTPException(403, "You do not have permission for this action")
+    require_task_access(db, u, t)
     return row(t)
 
 
@@ -452,11 +541,21 @@ def require_task_manage(u, task):
 @api_ext.patch("/tasks/{tid}")
 def update_task(tid: str, b: TaskPatch, db=Depends(get_db), u=Depends(require("task.create"))):
     t = get_or_404(db, Task, tid)
+    require_task_access(db, u, t)
     require_task_manage(u, t)
     patch = b.model_dump(exclude_unset=True)
+    for key in ("title", "description"):
+        if key in patch and patch[key] is not None:
+            patch[key] = patch[key].strip()
+            if not patch[key]:
+                raise HTTPException(422, f"Task {key} cannot be blank")
     if "assigned_to" in patch:
         enforce_task_assignment(db, u, patch.get("assigned_to"))
     validate_task_refs(db, patch.get("event_id", t.event_id), patch.get("vertical_id", t.vertical_id), patch.get("assigned_to", t.assigned_to))
+    target_event_id = patch.get("event_id", t.event_id)
+    if target_event_id:
+        from .security import check_event
+        check_event(db, u, target_event_id)
     before = {k: getattr(t, k) for k in patch}
     old_assignee = t.assigned_to
     old_deadline = t.deadline
@@ -481,16 +580,18 @@ def update_task(tid: str, b: TaskPatch, db=Depends(get_db), u=Depends(require("t
 @api_ext.post("/tasks/{tid}/status")
 def set_task_status(tid: str, b: TaskStatusIn, db=Depends(get_db), u=Depends(current_user)):
     t = get_or_404(db, Task, tid)
+    require_task_access(db, u, t)
     # The assignee may move their own task; anyone else needs MANAGE —
     # same "owner-or-manager" shape as festops.services.permitted() for
     # issues, kept simple since tasks have no separation-of-duties rule.
     if u.role not in {"CORE", "DEPUTY_CORE"} and t.assigned_to != u.id:
         raise HTTPException(403, "Only the assignee or Core/Deputy Core may update task status")
     if b.status == "DONE":
-        blockers = db.query(TaskDependency).filter_by(task_id=tid).all()
-        unfinished = [edge.depends_on_task_id for edge in blockers if (db.get(Task, edge.depends_on_task_id) and db.get(Task, edge.depends_on_task_id).status != "DONE")]
+        unfinished = [task_id for (task_id,) in db.query(TaskDependency.depends_on_task_id)
+            .join(Task, Task.id == TaskDependency.depends_on_task_id)
+            .filter(TaskDependency.task_id == tid, Task.status != "DONE").all()]
         if unfinished:
-            raise HTTPException(409, f"Complete prerequisite task(s) before closing this task: {', '.join(unfinished)}")
+            raise HTTPException(409, f"Complete the {len(unfinished)} prerequisite task(s) before closing this task")
     before = {"status": t.status}
     t.status = b.status
     t.completed_at = now_if_done(b.status)
@@ -510,24 +611,27 @@ def now_if_done(status: str):
 @api_ext.get("/tasks/{tid}/history")
 def task_history(tid: str, db=Depends(get_db), u=Depends(current_user)):
     t = get_or_404(db, Task, tid)
-    if u.role not in MANAGE and t.assigned_to != u.id and t.assigned_by != u.id:
-        raise HTTPException(403, "You do not have permission for this action")
+    require_task_access(db, u, t)
     q = db.query(Audit).filter(Audit.entity == "task", Audit.entity_id == tid).order_by(Audit.at.desc()).limit(100)
     return [row(a) for a in q.all()]
 
 
 @api_ext.get("/tasks/{tid}/comments")
 def list_task_comments(tid: str, db=Depends(get_db), u=Depends(current_user)):
-    get_or_404(db, Task, tid)
+    require_task_access(db, u, get_or_404(db, Task, tid))
     return [row(c) for c in db.query(TaskComment).filter_by(task_id=tid).order_by(TaskComment.created_at).all()]
 
 
 @api_ext.post("/tasks/{tid}/comments", status_code=201)
 def add_task_comment(tid: str, b: TaskCommentIn, db=Depends(get_db), u=Depends(current_user)):
     t = get_or_404(db, Task, tid)
+    require_task_access(db, u, t)
     if u.role not in MANAGE and t.assigned_to != u.id:
         raise HTTPException(403, "You do not have permission for this action")
-    c = TaskComment(task_id=tid, author_id=u.id, comment=b.comment)
+    comment = b.comment.strip()
+    if not comment:
+        raise HTTPException(422, "Comment cannot be blank")
+    c = TaskComment(task_id=tid, author_id=u.id, comment=comment)
     db.add(c)
     commit(db)
     return row(c)
@@ -535,7 +639,13 @@ def add_task_comment(tid: str, b: TaskCommentIn, db=Depends(get_db), u=Depends(c
 
 @api_ext.post("/tasks/{tid}/dependencies", status_code=201)
 def add_task_dependency(tid: str, b: TaskDependencyIn, db=Depends(get_db), u=Depends(require("task.create"))):
-    get_or_404(db, Task, tid); get_or_404(db, Task, b.depends_on_task_id)
+    task = get_or_404(db, Task, tid)
+    predecessor = get_or_404(db, Task, b.depends_on_task_id)
+    require_task_access(db, u, task)
+    require_task_access(db, u, predecessor)
+    require_task_manage(u, task)
+    if task.event_id and predecessor.event_id and task.event_id != predecessor.event_id:
+        raise HTTPException(422, "Task dependencies must belong to the same event")
     if tid == b.depends_on_task_id:
         raise HTTPException(409, "A task cannot depend on itself")
     # Adding A -> B is invalid if B already transitively depends on A.
@@ -557,8 +667,12 @@ def add_task_dependency(tid: str, b: TaskDependencyIn, db=Depends(get_db), u=Dep
 
 @api_ext.get("/tasks/{tid}/dependencies")
 def list_task_dependencies(tid: str, db=Depends(get_db), u=Depends(current_user)):
-    get_or_404(db, Task, tid)
-    return [d.depends_on_task_id for d in db.query(TaskDependency).filter_by(task_id=tid).all()]
+    task = get_or_404(db, Task, tid)
+    require_task_access(db, u, task)
+    related = (db.query(TaskDependency.depends_on_task_id, Task)
+        .join(Task, Task.id == TaskDependency.depends_on_task_id)
+        .filter(TaskDependency.task_id == tid).all())
+    return [task_id for task_id, predecessor in related if can_read_task(db, u, predecessor)]
 
 
 # ---------------- Task templates, recurrence and workload ----------------
@@ -566,70 +680,177 @@ def list_task_dependencies(tid: str, db=Depends(get_db), u=Depends(current_user)
 @api_ext.get("/task-templates")
 def list_task_templates(db=Depends(get_db), u=Depends(current_user)):
     q=db.query(TaskTemplate).filter_by(active=True).order_by(TaskTemplate.name)
+    if u.role not in {"CORE", "DEPUTY_CORE"}:
+        if u.role in MANAGE:
+            allowed = visible_events(db, u) or set()
+            q = q.filter((TaskTemplate.created_by == u.id) | TaskTemplate.event_id.is_(None) | TaskTemplate.event_id.in_(allowed))
+        else:
+            q = q.filter(TaskTemplate.created_by == u.id)
     return [row(x) for x in q.all()]
 
 @api_ext.post("/task-templates", status_code=201)
 def create_task_template(body: TaskTemplateIn, db=Depends(get_db), u=Depends(require("task.create"))):
     validate_task_refs(db,body.event_id,body.vertical_id,None)
-    item=TaskTemplate(name=body.name.strip(),title=body.title.strip(),description=body.description,
-        priority=body.priority,event_id=body.event_id,vertical_id=body.vertical_id,created_by=u.id)
-    db.add(item); commit(db)
+    if body.event_id:
+        from .security import check_event
+        check_event(db, u, body.event_id)
+    if not body.name.strip() or not body.title.strip():
+        raise HTTPException(422, "Template name and task title are required")
+    item=TaskTemplate(name=body.name.strip(),title=body.title.strip(),description=body.description.strip() or "Task details to be confirmed.",
+        priority=body.priority,event_id=body.event_id,vertical_id=body.vertical_id,
+        deadline_days=body.deadline_days,created_by=u.id)
+    db.add(item); db.flush()
     sv.audit(db,u,"task.template.create","task_template",item.id,None,{"name":item.name})
+    commit(db)
     return row(item)
+
+
+def require_template_manage(user, template):
+    if user.role not in {"CORE", "DEPUTY_CORE"} and template.created_by != user.id:
+        raise HTTPException(404, "Not found")
+
+
+@api_ext.patch("/task-templates/{template_id}")
+def update_task_template(template_id: str, body: TaskTemplatePatch,
+                         db=Depends(get_db), u=Depends(require("task.create"))):
+    template = get_or_404(db, TaskTemplate, template_id)
+    require_template_manage(u, template)
+    patch = body.model_dump(exclude_unset=True)
+    for key in ("name", "title"):
+        if key in patch and patch[key] is not None:
+            patch[key] = patch[key].strip()
+            if not patch[key]:
+                raise HTTPException(422, f"Template {key} cannot be blank")
+    if "description" in patch:
+        if patch["description"] is None or not patch["description"].strip():
+            raise HTTPException(422, "Template description cannot be blank")
+        patch["description"] = patch["description"].strip()
+    event_id = patch.get("event_id", template.event_id)
+    vertical_id = patch.get("vertical_id", template.vertical_id)
+    validate_task_refs(db, event_id, vertical_id, None)
+    if event_id:
+        from .security import check_event
+        check_event(db, u, event_id)
+    for key, value in patch.items():
+        setattr(template, key, value)
+    sv.audit(db, u, "task.template.update", "task_template", template.id, None, patch)
+    commit(db)
+    return row(template)
+
+
+@api_ext.delete("/task-templates/{template_id}")
+def archive_task_template(template_id: str, db=Depends(get_db), u=Depends(require("task.create"))):
+    template = get_or_404(db, TaskTemplate, template_id)
+    require_template_manage(u, template)
+    template.active = False
+    for schedule in db.query(TaskRecurrence).filter_by(template_id=template_id, active=True):
+        schedule.active = False
+    sv.audit(db, u, "task.template.archive", "task_template", template.id, {"active": True}, {"active": False})
+    commit(db)
+    return {"archived": True}
 
 @api_ext.post("/task-recurrences", status_code=201)
 def create_task_recurrence(body: TaskRecurrenceIn, db=Depends(get_db), u=Depends(require("task.create"))):
     template=get_or_404(db,TaskTemplate,body.template_id)
+    if not template.active:
+        raise HTTPException(409, "This template is archived")
     enforce_task_assignment(db,u,body.assigned_to)
     validate_task_refs(db,template.event_id,template.vertical_id,body.assigned_to)
+    if template.event_id:
+        from .security import check_event
+        check_event(db, u, template.event_id)
     item=TaskRecurrence(template_id=template.id,assigned_to=body.assigned_to,interval_days=body.interval_days,
-        next_run_at=body.first_run_at,created_by=u.id)
-    db.add(item); commit(db)
+        next_run_at=as_utc(body.first_run_at),created_by=u.id)
+    db.add(item); db.flush()
     sv.audit(db,u,"task.recurrence.create","task_recurrence",item.id,None,{"template_id":template.id,"interval_days":body.interval_days})
+    commit(db)
     return row(item)
 
 @api_ext.get("/task-recurrences")
 def list_task_recurrences(db=Depends(get_db), u=Depends(current_user)):
     if u.role not in MANAGE:
         raise HTTPException(403,"Recurring task schedules are restricted to task managers")
-    q=db.query(TaskRecurrence).filter_by(active=True).order_by(TaskRecurrence.next_run_at)
+    q=db.query(TaskRecurrence).order_by(TaskRecurrence.active.desc(), TaskRecurrence.next_run_at)
+    if u.role not in {"CORE", "DEPUTY_CORE"}:
+        q=q.filter(TaskRecurrence.created_by==u.id)
     return [row(x) for x in q.all()]
+
+
+@api_ext.patch("/task-recurrences/{rid}")
+def update_task_recurrence(rid: str, body: TaskRecurrencePatch,
+                           db=Depends(get_db), u=Depends(require("task.create"))):
+    item=get_or_404(db,TaskRecurrence,rid)
+    if u.role not in {"CORE", "DEPUTY_CORE"} and item.created_by != u.id:
+        raise HTTPException(404,"Not found")
+    template=get_or_404(db,TaskTemplate,item.template_id)
+    patch=body.model_dump(exclude_unset=True)
+    if template.event_id:
+        from .security import check_event
+        check_event(db, u, template.event_id)
+    if "assigned_to" in patch:
+        enforce_task_assignment(db,u,patch["assigned_to"])
+    validate_task_refs(db,template.event_id,template.vertical_id,patch.get("assigned_to", item.assigned_to))
+    if "next_run_at" in patch:
+        if patch["next_run_at"] is None:
+            raise HTTPException(422,"The next run time cannot be empty")
+        patch["next_run_at"] = as_utc(patch["next_run_at"])
+    if patch.get("active") and not template.active:
+        raise HTTPException(409,"This schedule's template is archived")
+    for key,value in patch.items(): setattr(item,key,value)
+    sv.audit(db,u,"task.recurrence.update","task_recurrence",item.id,None,patch)
+    commit(db)
+    return row(item)
 
 @api_ext.delete("/task-recurrences/{rid}")
 def stop_task_recurrence(rid: str, db=Depends(get_db), u=Depends(require("task.create"))):
-    item=get_or_404(db,TaskRecurrence,rid); item.active=False; commit(db)
+    item=get_or_404(db,TaskRecurrence,rid)
+    if u.role not in {"CORE", "DEPUTY_CORE"} and item.created_by != u.id:
+        raise HTTPException(404,"Not found")
+    item.active=False
     sv.audit(db,u,"task.recurrence.stop","task_recurrence",rid,{"active":True},{"active":False})
+    commit(db)
     return {"stopped":True}
 
 @api_ext.get("/task-workload")
 def task_workload(db=Depends(get_db), u=Depends(current_user)):
     if u.role not in MANAGE:
         raise HTTPException(403,"Workload analytics are restricted to task managers")
-    users=db.query(User).filter_by(active=True).all()
+    current=dt.datetime.now(dt.timezone.utc)
+    open_case=case((Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED")),1),else_=0)
+    done_case=case((Task.status=="DONE",1),else_=0)
+    overdue_case=case((Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED")) & Task.deadline.isnot(None) & (Task.deadline < current),1),else_=0)
+    q=(db.query(User.id,User.name,User.role,func.count(Task.id),func.sum(open_case),func.sum(done_case),func.sum(overdue_case))
+        .join(Task,Task.assigned_to==User.id).filter(User.active.is_(True)))
+    if u.role not in {"CORE","DEPUTY_CORE"}:
+        allowed=visible_events(db,u) or set()
+        q=q.filter((Task.event_id.is_(None)) | Task.event_id.in_(allowed) | (Task.assigned_by==u.id))
     output=[]
-    for person in users:
-        q=db.query(Task).filter_by(assigned_to=person.id)
-        all_count=q.count()
-        open_count=q.filter(Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED"))).count()
-        done_count=q.filter(Task.status=="DONE").count()
-        overdue_count=q.filter(Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED")),Task.deadline.isnot(None),Task.deadline < dt.datetime.now(dt.timezone.utc)).count()
-        if all_count:
-            output.append({"user_id":person.id,"name":person.name,"role":person.role,"total":all_count,
-                "open":open_count,"completed":done_count,"overdue":overdue_count,
-                "completion_rate":round(done_count/all_count*100)})
+    for uid,name,role,total,open_count,done_count,overdue_count in q.group_by(User.id,User.name,User.role).all():
+        total=int(total or 0); done_count=int(done_count or 0)
+        output.append({"user_id":uid,"name":name,"role":role,"total":total,
+            "open":int(open_count or 0),"completed":done_count,"overdue":int(overdue_count or 0),
+            "completion_rate":round(done_count/total*100) if total else 0})
     return sorted(output,key=lambda x:(-x["overdue"],-x["open"],x["name"].lower()))
 
 @api_ext.get("/task-workload/verticals")
 def task_vertical_workload(db=Depends(get_db), u=Depends(current_user)):
     if u.role not in MANAGE:
         raise HTTPException(403,"Team workload analytics are restricted to task managers")
+    current=dt.datetime.now(dt.timezone.utc)
+    open_case=case((Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED")),1),else_=0)
+    done_case=case((Task.status=="DONE",1),else_=0)
+    overdue_case=case((Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED")) & Task.deadline.isnot(None) & (Task.deadline < current),1),else_=0)
+    q=(db.query(Vertical.id,Vertical.name,func.count(Task.id),func.sum(done_case),func.sum(open_case),func.sum(overdue_case))
+        .join(Task,Task.vertical_id==Vertical.id))
+    if u.role not in {"CORE","DEPUTY_CORE"}:
+        allowed=visible_events(db,u) or set()
+        q=q.filter((Task.event_id.is_(None)) | Task.event_id.in_(allowed))
     output=[]
-    for vertical in db.query(Vertical).order_by(Vertical.name).all():
-        q=db.query(Task).filter_by(vertical_id=vertical.id)
-        total=q.count(); completed=q.filter(Task.status=="DONE").count()
-        open_count=q.filter(Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED"))).count()
-        overdue=q.filter(Task.status.in_(("OPEN","IN_PROGRESS","BLOCKED")),Task.deadline.isnot(None),Task.deadline < dt.datetime.now(dt.timezone.utc)).count()
-        if total: output.append({"vertical_id":vertical.id,"name":vertical.name,"total":total,"open":open_count,"completed":completed,"overdue":overdue,"completion_rate":round(completed/total*100)})
+    for vid,name,total,completed,open_count,overdue in q.group_by(Vertical.id,Vertical.name).all():
+        total=int(total or 0); completed=int(completed or 0)
+        output.append({"vertical_id":vid,"name":name,"total":total,"open":int(open_count or 0),
+            "completed":completed,"overdue":int(overdue or 0),
+            "completion_rate":round(completed/total*100) if total else 0})
     return output
 
 
@@ -955,6 +1176,7 @@ def delete_vertical(vid: str, db=Depends(get_db), u=Depends(require("vertical.ma
 @api_ext.delete("/tasks/{tid}", status_code=204)
 def delete_task(tid: str, db=Depends(get_db), u=Depends(require("task.create"))):
     t = get_or_404(db, Task, tid)
+    require_task_access(db, u, t)
     require_task_manage(u, t)
     if db.query(TaskDependency).filter(
         (TaskDependency.task_id == tid) | (TaskDependency.depends_on_task_id == tid)
@@ -962,6 +1184,7 @@ def delete_task(tid: str, db=Depends(get_db), u=Depends(require("task.create")))
         raise HTTPException(409, "Task has dependencies; remove dependency links first")
     before = {"id": t.id, "title": t.title, "status": t.status}
     db.query(TaskComment).filter_by(task_id=tid).delete(synchronize_session=False)
+    db.query(TaskReminderLog).filter_by(task_id=tid).delete(synchronize_session=False)
     audit_delete(db, u, "task", tid, before)
     db.delete(t); commit(db)
 

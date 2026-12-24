@@ -1,48 +1,165 @@
-# Sports OMS — Operations Management System
+# Sports OMS
 
-Repository includes the existing FastAPI backend and Vite web frontend, the integrated operational modules, and an Expo/React Native companion app.
+Sports OMS is an operations management system for coordinating events, staff, duties, issues, tasks, inventory, and event information. It includes a web application, a FastAPI backend, and a companion mobile app.
 
-## Existing web application
+## Applications
 
-- Frontend: `frontend/` (Vite + React)
-- Backend: `festops/` (FastAPI + SQLAlchemy)
-- API prefix: `/api/v1`
-- Deployment: Vercel multi-service configuration in `vercel.json`
+| Path | Purpose | Stack |
+| --- | --- | --- |
+| `festops/` | API, business rules, authentication, and database models | FastAPI, SQLAlchemy |
+| `frontend/` | Web application | React, TypeScript, Vite |
+| `mobile-app/` | Companion iOS and Android app | Expo, React Native |
+| `migrations/` | PostgreSQL schema history | Alembic |
+| `tests/` | Backend and workflow tests | pytest |
 
-## Added backend modules
+The API is served under `/api/v1`. Vercel routes the frontend and API using `vercel.json`.
 
-New routes/models for Verticals, Tasks, Event Readiness milestones, Document Repository/version history, and Event Registration (Teams, Participants, Winners) are integrated in `festops/routes_ext.py` and `festops/models_ext.py`. Their router is included by `festops.main`; policy entries are in `festops/security.py`; PostgreSQL migration is `migrations/versions/0003_ops_modules.py`.
+## Features
 
-## Database migration
+- Events, sessions, calendar, duty assignment, attendance, and staffing
+- Issues, escalations, venue dispatch, and inventory workflows
+- Task assignment, progress updates, comments, dependencies, templates, workload views, and recurring schedules
+- Event readiness checklists, documents and version history, teams, participants, and winners
+- Announcements, in-app notifications, optional web push, imports, exports, and audit history
+- Role and event-scoped access control
 
-For an existing deployment, set `DATABASE_URL` to the production PostgreSQL connection string and run:
+## Requirements
 
-```bash
+- Python 3.12
+- Node.js 20 for the web frontend
+- PostgreSQL for production; SQLite is supported for local development and tests
+- Expo tooling for the optional mobile app
+
+## Local development
+
+### Backend
+
+From the repository root, create and activate a virtual environment, then install the development requirements:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+$env:DATABASE_URL = "sqlite:///./festops.db"
+python -m uvicorn festops.main:app --reload
+```
+
+The API runs at `http://localhost:8000`. Check `http://localhost:8000/api/v1/health` for API health and `http://localhost:8000/api/v1/ready` for database readiness. SQLite development startup creates the local schema automatically.
+
+### Web frontend
+
+In a second terminal:
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Vite serves the web app at `http://localhost:5173` and proxies `/api` requests to the backend on port 8000.
+
+### Mobile app
+
+```powershell
+cd mobile-app
+npm install
+npx expo start
+```
+
+The mobile API URL is `expo.extra.apiBaseUrl` in `mobile-app/app.json`. For a local backend, use a LAN address that the phone can reach; `localhost` on the phone points to the phone itself.
+
+## Configuration and secrets
+
+Set configuration through environment variables or your hosting provider. `.env.example` documents the available variables. Never commit `.env.local`, `.env`, database URLs, JWT secrets, cron secrets, or VAPID private keys.
+
+Production requires:
+
+- `DATABASE_URL`: Neon PostgreSQL connection string; use the pooled connection string for serverless deployments.
+- `JWT_SECRET`: a unique secret, for example from `openssl rand -hex 32`.
+- `CRON_SECRET`: a separate unique secret used to authorize scheduled jobs.
+- `ENV=production`.
+
+Optional settings include `EVENT_TZ` (defaults to `Asia/Kolkata`), `JWT_TTL_MIN` (defaults to 720 minutes), `ENABLE_DOCS`, `CORS_ORIGINS`, and the three `VAPID_*` settings for web push. API documentation is disabled by default in production.
+
+## Database migrations
+
+Production PostgreSQL schema changes are migration-managed. Apply migrations before deploying code that requires them:
+
+```powershell
+$env:DATABASE_URL = "<your Neon pooled connection string>"
+alembic current
 alembic upgrade head
+alembic current
 ```
 
-Do this before deploying code that exposes the extension endpoints. SQLite local/test startup uses `Base.metadata.create_all`; production PostgreSQL remains migration-managed.
+The current revision should be `0017` or later. Do not use `alembic stamp head` to repair a missing schema; it marks revisions as applied without creating their tables or columns. Back up the production database before applying migrations.
 
-## Mobile app
+Revision `0017` adds recurring-task idempotency fields, template deadline offsets, and a scheduled-run index.
 
-The Expo companion application is in `mobile-app/`. See [mobile-app/README.md](mobile-app/README.md). Its API base URL is configured in `mobile-app/app.json` under `expo.extra.apiBaseUrl`.
+## Vercel and Neon deployment
 
-## Local checks
+1. Create a Neon PostgreSQL project and configure its pooled connection string as `DATABASE_URL` in Vercel.
+2. Configure `JWT_SECRET`, `CRON_SECRET`, and `ENV=production` in Vercel project settings.
+3. From the repository root, run `alembic upgrade head` with `DATABASE_URL` set to the production Neon database.
+4. Deploy the repository to Vercel.
+5. Verify `https://YOUR-DEPLOYMENT/api/v1/ready` returns `{"status":"ready"}`.
+6. Create the first Core account once:
 
-```bash
-pip install -r requirements-dev.txt
-PYTHONPATH=. pytest -q
-cd frontend && npm install && npm run build
-cd ../mobile-app && npm install && npx expo start
+```powershell
+$env:BOOTSTRAP_PASSWORD = "<a strong one-time bootstrap password>"
+python -m festops.cli bootstrap-core --email you@example.com --name "Your Name"
+Remove-Item Env:BOOTSTRAP_PASSWORD
 ```
 
-## Deployment cautions
+### Scheduled jobs
 
-- Set production `JWT_SECRET` and `DATABASE_URL` in Vercel environment variables.
-- Apply Alembic migrations before serving the newly integrated endpoints.
-- Validate role-based flows and mobile device permissions on a staging deployment.
-- The mobile bundle is a companion app; it does not replace the existing Vercel web frontend.
+Configure a scheduler to call this endpoint every five minutes:
 
-## UI / routing patch
+```text
+GET https://YOUR-DEPLOYMENT/api/v1/jobs/escalate
+Authorization: Bearer YOUR_CRON_SECRET
+```
 
-See [Upgrade Notes v2](docs/UPGRADE_NOTES_V2.md) for the SPA hard-refresh fix, responsive shell improvements, regression test, and deployment smoke-test checklist.
+This job processes issue escalations and due recurring tasks. The repository does not configure a Vercel Cron job. Each due schedule creates at most one task per run and advances past missed intervals, preventing a backlog from creating a burst of stale tasks.
+
+## Testing and verification
+
+Run backend tests:
+
+```powershell
+$env:PYTHONPATH = "."
+pytest -q
+```
+
+Build the frontend:
+
+```powershell
+cd frontend
+npm ci
+npm run build
+```
+
+Run browser workflows after installing Playwright's Chromium browser:
+
+```powershell
+npx playwright install chromium
+npm run e2e
+```
+
+GitHub Actions runs backend tests, PostgreSQL migration checks, the frontend build, and browser workflows on pushes and pull requests.
+
+For a staging load check with 25 simulated users:
+
+```powershell
+python scripts/loadtest.py https://YOUR-DEPLOYMENT user@example.com "YOUR_TEST_PASSWORD" 25 60
+```
+
+Use a dedicated test account and run load tests against staging or during a planned verification window.
+
+## Operations
+
+- The API exposes `/api/v1/health` for a basic health check and `/api/v1/ready` for a database readiness check.
+- Screens use bounded polling; responses are gzip-compressed and static assets are cacheable.
+- Keep a recent PostgreSQL backup before production migrations. Use Neon point-in-time recovery and a separate `pg_dump` backup for important release windows.
+- Review CI and staging results before promoting a deployment. Verify role and event access with representative accounts.
+- The mobile app is a companion client and does not replace the Vercel web application.

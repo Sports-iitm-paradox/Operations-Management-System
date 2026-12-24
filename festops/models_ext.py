@@ -37,6 +37,8 @@ class Task(Base):
     vertical_id: Mapped[str | None] = FK("verticals.id", nullable=True, index=True)
     assigned_to: Mapped[str | None] = FK("users.id", nullable=True, index=True)
     assigned_by: Mapped[str | None] = FK("users.id", nullable=True)
+    recurrence_id: Mapped[str | None] = FK("task_recurrences.id", nullable=True)
+    recurrence_due_at = D(nullable=True)
     priority: Mapped[str] = S(10, default="MEDIUM")
     status: Mapped[str] = S(20, default="OPEN", index=True)
     deadline = D(nullable=True)
@@ -46,6 +48,7 @@ class Task(Base):
         CheckConstraint("priority in ('LOW','MEDIUM','HIGH','CRITICAL')", name="ck_task_priority"),
         CheckConstraint("status in ('OPEN','IN_PROGRESS','BLOCKED','DONE','CANCELLED')", name="ck_task_status"),
         Index("ix_tasks_assignee_status", "assigned_to", "status"),
+        Index("uq_tasks_recurrence_occurrence", "recurrence_id", "recurrence_due_at", unique=True),
     )
 
 
@@ -85,11 +88,13 @@ class TaskTemplate(Base):
     title: Mapped[str] = S(250)
     description: Mapped[str] = S()
     priority: Mapped[str] = S(10, default="MEDIUM")
+    deadline_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     event_id: Mapped[str | None] = FK("events.id", nullable=True)
     vertical_id: Mapped[str | None] = FK("verticals.id", nullable=True)
     created_by: Mapped[str | None] = FK("users.id", nullable=True)
     created_at = D(default=now)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    __table_args__ = (CheckConstraint("deadline_days IS NULL OR (deadline_days >= 0 AND deadline_days <= 365)", name="ck_task_template_deadline_days"),)
 
 
 class TaskRecurrence(Base):
@@ -102,7 +107,10 @@ class TaskRecurrence(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_by: Mapped[str | None] = FK("users.id", nullable=True)
     created_at = D(default=now)
-    __table_args__ = (CheckConstraint("interval_days >= 1 AND interval_days <= 365", name="ck_task_recurrence_interval"),)
+    __table_args__ = (
+        CheckConstraint("interval_days >= 1 AND interval_days <= 365", name="ck_task_recurrence_interval"),
+        Index("ix_task_recurrences_active_next_run", "active", "next_run_at"),
+    )
 
 
 # --- Module 5: Event Readiness Tracker ------------------------------------

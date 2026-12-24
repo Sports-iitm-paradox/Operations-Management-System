@@ -17,12 +17,19 @@ import tempfile
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/t_ext.db"
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from festops.main import app
 from festops.models import Base, Event, EventScope, EventSession, Notification, SessionLocal, User, engine, now
-from festops.models_ext import Document, EventMilestone, EventReadinessCheck, Task, TaskReminderLog, Vertical
-from festops.routes_ext import run_task_notification_sweep
+from festops.models_ext import Document, EventMilestone, EventReadinessCheck, Task, TaskReminderLog, TaskRecurrence, TaskTemplate, Vertical
+from festops.routes_ext import (
+    TaskRecurrenceIn, TaskRecurrencePatch, TaskTemplateIn, archive_task_template,
+    as_utc, create_task_recurrence, create_task_template, get_task, list_tasks,
+    list_task_comments, list_task_dependencies, delete_task, run_due_task_recurrences,
+    run_task_notification_sweep, task_vertical_workload, task_workload,
+    update_task_recurrence,
+)
 from festops.security import hash_pw
 
 PW = "correct-horse-battery"
@@ -157,6 +164,110 @@ def test_task_rejects_invalid_event_and_inactive_assignee(env):
     assert c.post(f"/api/v1/users/{uid}/deactivate", headers=H("core")).status_code == 200
     rejected = c.post("/api/v1/tasks", json={"title":"Assign task","description":"x","assigned_to":uid}, headers=H("co"))
     assert rejected.status_code == 422
+
+
+def test_task_access_is_scoped_and_delete_cleans_reminders(env):
+    db = SessionLocal()
+    try:
+        task = Task(title="Private task details", description="Only the assignee should see these updates",
+            assigned_to=env["v1"], assigned_by=env["co"], status="OPEN")
+        db.add(task); db.commit()
+        unrelated = db.get(User, env["v2"])
+        with pytest.raises(HTTPException) as detail_error:
+            get_task(task.id, db, unrelated)
+        assert detail_error.value.status_code == 404
+        with pytest.raises(HTTPException) as comments_error:
+            list_task_comments(task.id, db, unrelated)
+        assert comments_error.value.status_code == 404
+        with pytest.raises(HTTPException) as deps_error:
+            list_task_dependencies(task.id, db, unrelated)
+        assert deps_error.value.status_code == 404
+
+        other_event = Event(code="TASK-ACCESS-OTHER", name="Other task event", status="ACTIVE")
+        db.add(other_event); db.flush()
+        hidden_task = Task(title="Other event task", description="Scoped to another event", event_id=other_event.id,
+            assigned_to=env["v1"], assigned_by=env["dep"], status="OPEN")
+        db.add(hidden_task); db.commit()
+        coordinator = db.get(User, env["co"])
+        with pytest.raises(HTTPException) as cross_event_error:
+            get_task(hidden_task.id, db, coordinator)
+        assert cross_event_error.value.status_code == 404
+        assert hidden_task.id not in {item["id"] for item in list_tasks(db=db, u=coordinator)}
+
+        db.add(TaskReminderLog(task_id=task.id, kind="24H")); db.commit()
+        delete_task(task.id, db, db.get(User, env["core"]))
+        assert db.get(Task, task.id) is None
+    finally:
+        db.close()
+
+
+def test_due_recurring_tasks_are_idempotent_and_skip_stale_backlog(env):
+    db = SessionLocal()
+    try:
+        current = now()
+        template = TaskTemplate(name="Daily venue check", title="Check venue", description="Inspect entrances",
+            priority="HIGH", deadline_days=2, created_by=env["core"])
+        db.add(template); db.flush()
+        recurrence = TaskRecurrence(template_id=template.id, assigned_to=env["v1"], interval_days=7,
+            next_run_at=current-dt.timedelta(days=30), created_by=env["core"])
+        db.add(recurrence); db.commit()
+
+        assert run_due_task_recurrences(db, current=current) == 1
+        generated = db.query(Task).filter_by(recurrence_id=recurrence.id).one()
+        assert as_utc(generated.recurrence_due_at) == current-dt.timedelta(days=30)
+        assert as_utc(generated.deadline) == current+dt.timedelta(days=2)
+        assert as_utc(recurrence.next_run_at) > current
+        db.commit()
+        assert run_due_task_recurrences(db, current=current) == 0
+        assert db.query(Task).filter_by(recurrence_id=recurrence.id).count() == 1
+    finally:
+        db.close()
+
+
+def test_task_workload_uses_aggregated_queries(env):
+    db = SessionLocal()
+    try:
+        worker = User(email="workload-test@example.test", name="Workload test", role="VOLUNTEER")
+        db.add(worker); db.flush()
+        vertical = Vertical(name="Workload test vertical")
+        db.add(vertical); db.flush()
+        db.add_all([
+            Task(title="Open work item", description="x", vertical_id=vertical.id,
+                assigned_to=worker.id, assigned_by=env["core"], status="OPEN", deadline=now()-dt.timedelta(hours=1)),
+            Task(title="Completed work item", description="x", vertical_id=vertical.id,
+                assigned_to=worker.id, assigned_by=env["core"], status="DONE", completed_at=now()),
+        ])
+        db.commit()
+        core = db.get(User, env["core"])
+        person = next(item for item in task_workload(db, core) if item["user_id"] == worker.id)
+        group = next(item for item in task_vertical_workload(db, core) if item["vertical_id"] == vertical.id)
+        assert (person["total"], person["open"], person["completed"], person["overdue"]) == (2, 1, 1, 1)
+        assert (group["total"], group["open"], group["completed"]) == (2, 1, 1)
+    finally:
+        db.close()
+
+
+def test_template_and_recurrence_can_be_paused_resumed_and_archived(env):
+    db = SessionLocal()
+    try:
+        core = db.get(User, env["core"])
+        template = create_task_template(TaskTemplateIn(
+            name="Weekly safety check", title="Inspect safety equipment", description="Check kits and signage",
+            deadline_days=2,
+        ), db, core)
+        assert template["deadline_days"] == 2
+        recurrence = create_task_recurrence(TaskRecurrenceIn(
+            template_id=template["id"], assigned_to=env["v1"], interval_days=7,
+            first_run_at=now()+dt.timedelta(days=1),
+        ), db, core)
+        paused = update_task_recurrence(recurrence["id"], TaskRecurrencePatch(active=False), db, core)
+        assert paused["active"] is False
+        resumed = update_task_recurrence(recurrence["id"], TaskRecurrencePatch(active=True), db, core)
+        assert resumed["active"] is True
+        assert archive_task_template(template["id"], db, core) == {"archived": True}
+        assert db.get(TaskRecurrence, recurrence["id"]).active is False
+    finally:
+        db.close()
 
 
 

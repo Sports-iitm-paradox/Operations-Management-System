@@ -15,7 +15,7 @@ from .importer import run_import
 from .models import Attachment, Audit, Duty, ImportJob, ensure_schema, Escalation, Event, EventScope, EventSession, Issue, IssueHistory, Notification, User, engine, now, utc, PushSubscription, Announcement, DutyReminderLog, AnnouncementRecipient, AnnouncementPermission
 from .security import GLOBAL, MANAGE, PROD, RANK, check_event, check_pw, current_user, get_db, hash_pw, make_token, require, visible_events
 from .models_ext import Document, DocumentVersion, EventMilestone, EventReadinessCheck, Participant, Task, TaskComment, TaskDependency, Team, Vertical, Winner, VerticalMember, EventAssignment  # register extension tables
-from .routes_ext import api_ext, run_task_notification_sweep
+from .routes_ext import api_ext, run_task_notification_sweep, run_due_task_recurrences
 from .routes_inventory import router as inventory_router
 from .routes_dispatch import router as dispatch_router, run_sla_sweep as run_dispatch_sla_sweep
 from .notification_service import send_web_push as deliver_web_push, notify_user
@@ -324,7 +324,10 @@ def ack_escalation(eid: str, db=Depends(get_db), u=Depends(require("escalation.a
 def job(request: Request, db=Depends(get_db)):
     secret = os.getenv("CRON_SECRET")
     if not secret or request.headers.get("authorization") != f"Bearer {secret}": raise HTTPException(401, "Not authenticated")
-    return {"escalations_created": sv.run_escalations(db)}
+    task_instances = run_due_task_recurrences(db)
+    escalations = sv.run_escalations(db)
+    commit(db)
+    return {"escalations_created": escalations, "task_instances_created": task_instances}
 @api.get("/notifications")
 def notifications(db=Depends(get_db), u=Depends(current_user)):
     return [sv.row(n) for n in db.query(Notification).filter_by(user_id=u.id).order_by(Notification.created_at.desc()).limit(50)]
@@ -504,10 +507,12 @@ def run_notification_jobs(request: Request, db=Depends(get_db)):
             create_user_notification(db, duty.user_id, "Upcoming duty reminder", body, "DUTY", "HIGH", f"/duties")
             db.add(DutyReminderLog(duty_id=duty.id, kind=kind)); reminder_count += 1
     task_reminders = run_task_notification_sweep(db, current=current)
+    task_instances = run_due_task_recurrences(db, current=current)
     venue_escalations = run_dispatch_sla_sweep(db)
     commit(db)
     return {"published_announcements": published, "duty_reminders": reminder_count,
-            "task_reminders": task_reminders, "venue_escalations": venue_escalations}
+            "task_reminders": task_reminders, "task_instances_created": task_instances,
+            "venue_escalations": venue_escalations}
 
 @api.get("/dashboard/summary")
 def dash(db=Depends(get_db), u=Depends(current_user)): return sv.summary(db, u)
