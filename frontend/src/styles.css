@@ -2577,3 +2577,16 @@ html.ground-mode .ground-action-heading b{font-size:16px}
 
 /* Desktop uses the persistent left navigation; keep the compact schedule search only on mobile. */
 @media (min-width: 700px) { .calendar-search-trigger { display: none !important; } }
+
+
+
+/* Desktop shell header alignment: the header already lives inside app-column.
+   Do not apply the legacy sidebar offset a second time. */
+@media (min-width: 900px) {
+  .shell > .app-column > .top {
+    margin-left: 0 !important;
+    width: 100%;
+    max-width: none;
+    box-sizing: border-box;
+  }
+}
