@@ -6,11 +6,11 @@ export const dayKey = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 export const fmtT = (s?: string | null) =>
-  s ? new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+  s ? new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true }) : "";
 
 export const fmtTimeParts = (s?: string | null) => {
   if (!s) return { time: "--:--", ampm: "" };
-  const str = new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const str = new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
   const parts = str.split(" ");
   if (parts.length === 2) {
     return { time: parts[0], ampm: parts[1] };
@@ -19,7 +19,7 @@ export const fmtTimeParts = (s?: string | null) => {
 };
 
 export const fmtDT = (s?: string | null) =>
-  s ? new Date(s).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "none";
+  s ? new Date(s).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }) : "none";
 
 export const fmtShortDate = (s?: string | null | Date) => {
   if (!s) return "";

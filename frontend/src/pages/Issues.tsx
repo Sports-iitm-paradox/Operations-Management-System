@@ -242,7 +242,7 @@ export default function Issues() {
 
       {items.map((i) => (
         <button
-          className="card"
+          className="card issue-card"
           key={i.id}
           onClick={() => setOpen(i.id)}
           style={{ padding: "16px" }}

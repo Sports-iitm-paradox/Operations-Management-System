@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -365,6 +366,14 @@ function AssignForm({ session, users }: { session: any; users: any[] }) {
 }
 
 export default function Calendar() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get("search") === "1") { setSearchOpen(true); navigate("/calendar", { replace: true }); }
+  }, [location.search, navigate]);
 
   const me = useMe();
 
@@ -507,7 +516,7 @@ export default function Calendar() {
 
   const today = dayKey(new Date());
 
-  const agenda = by[sel] || [];
+  const agenda = (by[sel] || []).filter((s: any) => !searchTerm.trim() || `${s.event_name || ""} ${s.stage || ""} ${s.venue || ""}`.toLowerCase().includes(searchTerm.trim().toLowerCase()));
   // Calendar task deadlines are personal: only tasks assigned to the signed-in user.
   const assignedTasks = (taskQuery.data || []).filter((t: any) =>
     t.assigned_to === me?.id && !!t.deadline
@@ -565,7 +574,8 @@ export default function Calendar() {
       })
       .sort((a: any, b: any) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
   }, [q.data, sel]);
-  const visibleUpcomingEvents = showAllUpcoming ? upcomingEvents : upcomingEvents.slice(0, 5);
+  const searchedUpcomingEvents = upcomingEvents.filter((s: any) => !searchTerm.trim() || `${s.event_name || ""} ${s.stage || ""} ${s.venue || ""}`.toLowerCase().includes(searchTerm.trim().toLowerCase()));
+  const visibleUpcomingEvents = showAllUpcoming ? searchedUpcomingEvents : searchedUpcomingEvents.slice(0, 5);
 
   return (
 
@@ -580,6 +590,7 @@ export default function Calendar() {
         <div className="cal-title-sub">Your schedule and upcoming duties</div>
 
       </div>
+      {searchOpen && <div className="calendar-search-bar"><Icon n="search" s={17}/><input autoFocus value={searchTerm} onChange={e=>setSearchTerm(e.target.value)} placeholder="Search events, sessions or venues…" aria-label="Search schedule"/><button type="button" className="btn-quiet" onClick={()=>{setSearchTerm("");setSearchOpen(false);}}>Close</button></div>}
 
       {/* Week Navigator Card (matching Reference Design) */}
 

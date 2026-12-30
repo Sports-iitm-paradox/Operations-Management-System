@@ -2205,7 +2205,7 @@ hr,.divider{border-color:#e2e8f0!important}
 
 /* V14 navigation architecture: one primary nav per breakpoint */
 @media(min-width:700px){
-  .app-column>.top{display:none!important}
+  .app-column>.top{display:flex!important;min-height:58px}
   .shell>.app-column{min-width:0}
   .shell>.app-column>main{padding-top:30px!important}
   .desktop-sidebar{z-index:40}
@@ -2532,3 +2532,45 @@ html.ground-mode .ground-action-heading b{font-size:16px}
     gap: 6px;
   }
 }
+
+
+/* Release polish: consistent operational page rhythm and readable controls */
+:root{--oms-radius:16px;--oms-card-border:#e3e9f1;--oms-muted:#64748b;--oms-blue:#1677ed}
+.workspace,.cc-page,.staffing-page,.issues-page-heading{color:var(--text-primary,#17212f)}
+.task-grid{align-items:stretch;gap:14px}
+.task-grid>.ops-card{display:flex;flex-direction:column;min-width:0;gap:10px;border:1px solid var(--oms-card-border);border-radius:var(--oms-radius);background:#fff;box-shadow:0 3px 14px rgba(27,46,74,.035);padding:18px}
+.task-grid>.ops-card h3{margin:2px 0 0;font-size:16px;line-height:1.35;overflow-wrap:anywhere}
+.task-grid>.ops-card .task-desc{color:#526176;font-size:13px;line-height:1.55;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.task-grid>.ops-card .task-meta{display:flex;flex-wrap:wrap;gap:8px 14px;padding-top:10px;border-top:1px solid #edf0f4;color:#526176;font-size:12px}
+.task-grid>.ops-card .task-actions{margin-top:auto;padding-top:4px;display:flex;flex-wrap:wrap;gap:8px}
+.task-detail-section{border:1px solid var(--oms-card-border);border-radius:14px;padding:14px;margin:14px 0;background:#fff}
+.task-detail-section h3{margin:0 0 10px;font-size:15px}
+.staffing-panel{border:1px solid var(--oms-card-border)!important;border-radius:18px!important;box-shadow:0 3px 14px rgba(27,46,74,.035)}
+.staffing-session{border:1px solid var(--oms-card-border)!important;border-radius:14px!important;text-align:left;min-width:0}
+.staffing-session>b{display:block;line-height:1.35;overflow-wrap:anywhere}
+.staffing-session small{display:block;line-height:1.45}
+.staffing-duty-chip{border:1px solid #e4eaf2!important;border-radius:12px!important;background:#f8fafc!important;min-width:0}
+.staffing-duty-chip b,.staffing-duty-chip small{overflow-wrap:anywhere}
+.issues-page-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin:4px 0 18px}
+.issues-page-heading .cal-title-section{margin:0}
+.issues-page-heading+.btns{display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,220px);gap:10px;align-items:center}
+.issues-page-heading~button.card{display:block;width:100%;text-align:left;border:1px solid var(--oms-card-border)!important;border-radius:15px!important;margin:9px 0;background:#fff;box-shadow:0 3px 12px rgba(27,46,74,.03)}
+.issues-page-heading~button.card p{overflow-wrap:anywhere}
+.member.card{width:100%;display:flex;align-items:center;gap:12px;text-align:left;border:1px solid var(--oms-card-border);border-radius:15px;margin:8px 0;background:#fff;box-shadow:0 3px 12px rgba(27,46,74,.03)}
+.member .grow{min-width:0;flex:1}.member .grow b,.member .grow span{display:block;overflow-wrap:anywhere}.member .right{display:flex;align-items:flex-end;gap:5px;flex-direction:column}
+.calendar-search-bar{display:flex;align-items:center;gap:10px;margin:0 0 14px;padding:9px 12px;border:1px solid var(--oms-card-border);border-radius:13px;background:#fff;box-shadow:0 3px 12px rgba(27,46,74,.03)}
+.calendar-search-bar input{flex:1;min-width:0;border:0!important;box-shadow:none!important;padding:8px 2px!important}
+.calendar-search-bar .btn-quiet{white-space:nowrap}
+.top{display:flex!important;align-items:center;justify-content:space-between;gap:16px}
+.top-actions{display:flex;align-items:center;gap:10px;flex-wrap:nowrap}
+@media(max-width:699px){
+ .issues-page-heading{align-items:flex-start}
+ .issues-page-heading+.btns{grid-template-columns:minmax(0,1fr)}
+ .member.card{align-items:flex-start}
+ .member .right{align-items:flex-end;max-width:44%}
+ .task-grid>.ops-card{padding:15px}
+ .calendar-search-bar{gap:7px}
+}
+@media(min-width:700px) and (max-width:899px){.top{padding-left:16px!important;padding-right:16px!important}.top .brand-text{font-size:14px}.top-actions{gap:6px}.command-trigger{padding:8px}.command-trigger kbd{display:none}}
+
+.event-access-panel{border:1px solid var(--oms-card-border,#e3e9f1)!important;border-radius:15px!important;padding:16px!important;background:#fbfcfe!important}.event-access-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}.event-access-heading p{margin:4px 0 0}.event-access-panel label.check{display:flex;align-items:center;gap:10px;padding:10px 11px;margin:5px 0;border:1px solid #e8edf3;border-radius:10px;background:#fff}.issue-card{width:100%;text-align:left;margin:8px 0;border:1px solid var(--oms-card-border,#e3e9f1)!important;border-radius:15px!important;background:#fff!important;box-shadow:0 3px 12px rgba(27,46,74,.03)!important}.issue-card:focus-visible,.member.card:focus-visible,.staffing-session:focus-visible{outline:3px solid #8bbcff;outline-offset:2px}

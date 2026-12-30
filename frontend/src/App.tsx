@@ -136,7 +136,7 @@ function ShellHeader() {
           <button
             className="icon-btn"
             aria-label="Search schedule"
-            onClick={() => nav("/issues")}
+            onClick={() => nav("/calendar?search=1")}
           >
             <Icon n="search" s={20} />
           </button>

@@ -128,8 +128,8 @@ function Member({ u, w, users, onClose }: { u: any; w?: any; users: any[]; onClo
       )}
 
       {sc.data && (
-        <div className="panel">
-          <b>Event access across Sports OMS</b>
+        <div className="panel event-access-panel">
+          <div className="event-access-heading"><div><b>Event access across Sports OMS</b><p className="mu small">{sc.data.event_ids.length} event{sc.data.event_ids.length===1?"":"s"} currently assigned</p></div><Chip v={sc.data.event_ids.length?"ACCESS ACTIVE":"NO EVENT ACCESS"}/></div>
           <p className="mu small">Granting an event here gives this person access to its Workspace, schedule, issues, dispatch, documents, tasks and event inventory. Removing the event revokes access across those modules immediately.</p>
           {evs.data?.length === 0 && <p className="mu">Create events first.</p>}
           {evs.data?.map((e) => {
