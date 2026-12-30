@@ -172,3 +172,11 @@ Use a dedicated test account and run load tests against staging or during a plan
 ### Persistent sign-in
 
 The web app stores its bearer token in browser local storage so closing/reopening the browser or installed app does not clear the session. The API token lifetime defaults to 365 days (`JWT_TTL_MIN=525600`). Signing out clears the stored token.
+
+## Central event access and release notes
+
+People & Access (`event_scopes`) is the canonical source for event-level access. A user's event scope is checked by event workspaces, event-scoped tasks, documents, issues, dispatch and inventory event operations. Removing an event from a user's scopes revokes that event access across those modules on the next request. Core and Deputy Core retain global access. The separate Full Inventory Access grant remains available for department-wide inventory administration.
+
+Legacy event assignment and inventory-grant rows are backfilled into `event_scopes` by Alembic revision `0019`. After deploying this release, run `python -m alembic upgrade head` against the correct Neon database.
+
+Task detail/read endpoints continue to conceal inaccessible task existence with HTTP 404. Task status and comment mutation endpoints return HTTP 403 for an existing personal task when the caller is not authorized.

@@ -46,30 +46,21 @@ def require(action: str):
         return u
     return dep
 
+def event_access_ids(db, u: User):
+    """Canonical event-level access source: People & Access (event_scopes)."""
+    if u.role in GLOBAL:
+        return None
+    return {r[0] for r in db.query(EventScope.event_id).filter_by(user_id=u.id)}
+
+
+def has_event_access(db, u: User, event_id: str) -> bool:
+    allowed = event_access_ids(db, u)
+    return allowed is None or event_id in allowed
+
+
 def visible_events(db, u: User):
-    """None means every event. Otherwise the set of event ids the user may touch."""
-    if u.role in GLOBAL: return None
-    if u.role in ("COORDINATOR", "SUPER_COORDINATOR"):
-        ids={r[0] for r in db.query(EventScope.event_id).filter_by(user_id=u.id)}
-        # Named event assignments also establish event visibility, so a coordinator
-        # assigned to an event can open its dedicated workspace without a second scope entry.
-        try:
-            from .models_ext import EventAssignment
-            ids |= {r[0] for r in db.query(EventAssignment.event_id).filter_by(user_id=u.id)}
-        except Exception:
-            pass
-        return ids
-    # Volunteers receive exactly the event scopes granted by Core/Deputy Core,
-    # plus events where they have an operational duty or own/report an issue.
-    ids = {r[0] for r in db.query(EventScope.event_id).filter_by(user_id=u.id)}
-    ids |= {r[0] for r in db.query(EventSession.event_id).join(Duty, Duty.session_id == EventSession.id).filter(Duty.user_id == u.id)}
-    ids |= {r[0] for r in db.query(Issue.event_id).filter((Issue.reporter_id == u.id) | (Issue.owner_id == u.id))}
-    try:
-        from .models_ext import EventAssignment
-        ids |= {r[0] for r in db.query(EventAssignment.event_id).filter_by(user_id=u.id)}
-    except Exception:
-        pass
-    return ids
+    """None means every event; all other access comes from People & Access."""
+    return event_access_ids(db, u)
 
 def check_event(db, u: User, event_id: str):
     v = visible_events(db, u)

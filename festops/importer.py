@@ -22,7 +22,7 @@ def run_import(db, data: bytes, import_type: str = "combined") -> dict:
     if import_type not in {"combined", "roster", "issues"}:
         raise ValueError("Unknown import type")
     wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
-    rep = {"new": dict.fromkeys(("members", "events", "sessions", "duties", "issues"), 0), "existing": dict.fromkeys(("members", "sessions", "duties", "issues"), 0), "errors": [], "warnings": []}
+    rep = {"new": dict.fromkeys(("members", "events", "sessions", "duties", "issues"), 0), "existing": dict.fromkeys(("members", "sessions", "duties", "issues"), 0), "updated": dict.fromkeys(("sessions",), 0), "errors": [], "warnings": []}
     def err(sheet, row, msg): rep["errors"].append({"sheet": sheet, "row": row, "message": msg})
     required_sheets = {"combined": ("Member Directory", "Online Duty Roster", "Issue Log"), "roster": ("Member Directory", "Online Duty Roster"), "issues": ("Issue Log",)}[import_type]
     for name in required_sheets:
@@ -59,11 +59,25 @@ def run_import(db, data: bytes, import_type: str = "combined") -> dict:
           code = str(r[head["Event ID"]]).strip(); e = db.query(Event).filter_by(code=code).first()
           if not e: e = Event(code=code, name=str(r[head["Event Name"]]).strip(), status="PUBLISHED"); db.add(e); db.flush(); rep["new"]["events"] += 1
           stage = str(r[head["Stage"]] or "Main").strip(); s = db.query(EventSession).filter_by(event_id=e.id, stage=stage, starts_at=st).first()
+          if not s:
+              # A time correction in a re-import should update the existing same-day
+              # stage instead of silently creating a duplicate session.
+              day_start = dt.datetime.combine(day_of(r[head["Date"]]), dt.time.min, TZ).astimezone(dt.timezone.utc)
+              day_end = day_start + dt.timedelta(days=1)
+              candidates = db.query(EventSession).filter(EventSession.event_id==e.id, EventSession.stage==stage, EventSession.starts_at>=day_start, EventSession.starts_at<day_end).all()
+              if len(candidates) == 1: s = candidates[0]
           venue_i = head.get("Venue")
           venue = str(r[venue_i]).strip() if venue_i is not None and r[venue_i] else None
-          if s: rep["existing"]["sessions"] += 1
-          else: s = EventSession(event_id=e.id, stage=stage, starts_at=st, ends_at=en, venue=venue); db.add(s); db.flush(); rep["new"]["sessions"] += 1
-          if venue and not s.venue: s.venue = venue
+          if s:
+              rep["existing"]["sessions"] += 1
+              changed = (utc(s.starts_at) != utc(st)) or (utc(s.ends_at) != utc(en)) or (s.venue != venue)
+              if changed:
+                  s.starts_at = st; s.ends_at = en; s.venue = venue
+                  for duty in db.query(Duty).filter_by(session_id=s.id).filter(Duty.status != "CANCELLED").all():
+                      duty.starts_at, duty.ends_at = st, en
+                  rep["updated"]["sessions"] += 1
+          else:
+              s = EventSession(event_id=e.id, stage=stage, starts_at=st, ends_at=en, venue=venue); db.add(s); db.flush(); rep["new"]["sessions"] += 1
           for col, kind in (("Sports POC", "POC"), ("Backup Support", "BACKUP"), ("Coordinator", "COORDINATOR")):
               x = person(r[head[col]], "Online Duty Roster", n)
               if not x: continue

@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from . import exporting as ex, services as sv
 from .importer import run_import
 from .models import Attachment, Audit, Duty, ImportJob, ensure_schema, Escalation, Event, EventScope, EventSession, Issue, IssueHistory, Notification, User, engine, now, utc, PushSubscription, Announcement, DutyReminderLog, AnnouncementRecipient, AnnouncementPermission
-from .security import GLOBAL, MANAGE, PROD, RANK, check_event, check_pw, current_user, get_db, hash_pw, make_token, require, visible_events
+from .security import GLOBAL, MANAGE, PROD, RANK, check_event, check_pw, current_user, get_db, hash_pw, make_token, require, visible_events, has_event_access
 from .models_ext import Document, DocumentVersion, EventMilestone, EventReadinessCheck, Participant, Task, TaskComment, TaskDependency, Team, Vertical, Winner, VerticalMember, EventAssignment  # register extension tables
 from .routes_ext import api_ext, run_task_notification_sweep
 from .routes_inventory import router as inventory_router
@@ -78,7 +78,7 @@ class ChangePw(BaseModel): current_password: str; new_password: str = Field(min_
 class ReassignIn(BaseModel): user_id: str; reason: str = Field(min_length=3)
 class ReasonIn(BaseModel): reason: str = Field(min_length=3)
 class EventPatch(BaseModel): code: str | None = Field(default=None, min_length=1, max_length=40); name: str | None = Field(default=None, min_length=1); department: str | None = None; meet_url: str | None = None; stream_url: str | None = None
-class SessionPatch(BaseModel): stage: str | None = None; starts_at: dt.datetime | None = None; ends_at: dt.datetime | None = None
+class SessionPatch(BaseModel): stage: str | None = None; starts_at: dt.datetime | None = None; ends_at: dt.datetime | None = None; venue: str | None = Field(default=None, max_length=200)
 
 api = APIRouter(prefix="/api/v1")
 def get_or_404(db, model, id):
@@ -133,9 +133,18 @@ def deactivate(uid: str, db=Depends(get_db), u=Depends(require("user.create"))):
 @api.put("/users/{uid}/scopes")
 def set_scopes(uid: str, event_ids: list[str], db=Depends(get_db), u=Depends(require("user.scope"))):
     x = get_or_404(db, User, uid)
-    db.query(EventScope).filter_by(user_id=uid).delete()
-    for e in set(event_ids): db.add(EventScope(user_id=uid, event_id=get_or_404(db, Event, e).id))
-    sv.audit(db, u, "user.scopes", "user", uid, None, {"events": sorted(set(event_ids))}); commit(db); return {"user_id": uid, "event_ids": sorted(set(event_ids))}
+    normalized = set(event_ids)
+    for eid in normalized:
+        get_or_404(db, Event, eid)
+    db.query(EventScope).filter_by(user_id=uid).delete(synchronize_session=False)
+    # Retire legacy per-module event grants as part of the same transaction.
+    from .models_ext import EventPermissionGrant
+    db.query(EventPermissionGrant).filter_by(user_id=uid).delete(synchronize_session=False)
+    for eid in normalized:
+        db.add(EventScope(user_id=uid, event_id=eid))
+    sv.audit(db, u, "user.scopes", "user", uid, None, {"events": sorted(normalized), "source": "people_and_access"})
+    commit(db)
+    return {"user_id": uid, "event_ids": sorted(normalized), "access_source": "people_and_access"}
 
 # ---------- events and sessions ----------
 @api.get("/events")
@@ -231,8 +240,12 @@ def correct(did: str, b: CorrIn, db=Depends(get_db), u=Depends(require("attendan
 # ---------- issues ----------
 def issue_for(db, u, iid):
     i = get_or_404(db, Issue, iid)
-    if u.role not in MANAGE and u.id not in (i.reporter_id, i.owner_id): raise HTTPException(404, "Not found")
-    check_event(db, u, i.event_id) if u.role in MANAGE else None
+    # Event-wide access is checked first. A reporter/assignee retains access
+    # only to their own issue record, not the rest of the event workspace.
+    if not has_event_access(db, u, i.event_id) and u.id not in (i.reporter_id, i.owner_id):
+        raise HTTPException(404, "Not found")
+    if u.role not in MANAGE and u.id not in (i.reporter_id, i.owner_id):
+        raise HTTPException(404, "Not found")
     return i
 @api.get("/issues/overdue")
 def overdue(db=Depends(get_db), u=Depends(current_user)):
@@ -243,8 +256,10 @@ def overdue(db=Depends(get_db), u=Depends(current_user)):
 @api.get("/issues")
 def issues(status: str | None = None, severity: str | None = None, event_id: str | None = None, q: str | None = None, limit: int = 50, offset: int = 0, db=Depends(get_db), u=Depends(current_user)):
     qs = db.query(Issue).order_by(Issue.created_at.desc()); v = visible_events(db, u)
-    if u.role not in MANAGE: qs = qs.filter((Issue.reporter_id == u.id) | (Issue.owner_id == u.id))
-    elif v is not None: qs = qs.filter(Issue.event_id.in_(v))
+    if v is not None:
+        qs = qs.filter(Issue.event_id.in_(v))
+    if u.role not in MANAGE:
+        qs = qs.filter((Issue.reporter_id == u.id) | (Issue.owner_id == u.id))
     if status: qs = qs.filter(Issue.status == status)
     if severity: qs = qs.filter(Issue.severity == severity)
     if event_id: qs = qs.filter(Issue.event_id == event_id)
@@ -252,7 +267,15 @@ def issues(status: str | None = None, severity: str | None = None, event_id: str
     return {"total": qs.count(), "items": [sv.issue_view(i, u) for i in page(qs, limit, offset)]}
 @api.post("/issues", status_code=201)
 def report(b: IssueIn, db=Depends(get_db), u=Depends(current_user)):
-    get_or_404(db, Event, b.event_id); check_event(db, u, b.event_id)
+    get_or_404(db, Event, b.event_id)
+    if not has_event_access(db, u, b.event_id):
+        # A session duty permits reporting an issue tied to that duty only.
+        from .models import Duty, EventSession
+        has_duty = db.query(Duty.id).join(EventSession, EventSession.id == Duty.session_id).filter(
+            Duty.user_id == u.id, EventSession.event_id == b.event_id
+        ).first()
+        if not has_duty:
+            check_event(db, u, b.event_id)
     i = sv.new_issue(db, u, b.model_dump()); commit(db); return sv.issue_view(i, u)
 @api.get("/issues/{iid}")
 def issue(iid: str, db=Depends(get_db), u=Depends(current_user)): return sv.issue_view(issue_for(db, u, iid), u)

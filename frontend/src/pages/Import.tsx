@@ -44,6 +44,7 @@ function ImportPanel({ type, title, description, template, templateLabel, accept
           </div>
         ))}
       </div>
+      {r.updated && Object.entries(r.updated).some(([,v]) => Number(v) > 0) && <p className="ok-t">Updated existing schedule records: {Object.entries(r.updated).filter(([,v])=>Number(v)>0).map(([k,v])=>`${v} ${k}`).join(", ")}.</p>}
       <p className="mu small" style={{ marginTop: 8 }}>
         Already in the system and skipped: {Object.entries(r.existing)
           .filter(([key]) => type === "issues" ? key === "issues" : key !== "issues")

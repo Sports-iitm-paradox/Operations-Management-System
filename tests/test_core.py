@@ -178,3 +178,26 @@ def test_roster_and_issue_imports_are_independent(env):
     issues = c.post("/api/v1/imports/workbook/preview?import_type=issues", content=ib.getvalue(), headers=H("core")).json()
     assert issues["report"]["new"]["issues"] == 1
     assert issues["report"]["new"]["duties"] == 0 and issues["report"]["new"]["sessions"] == 0
+
+
+def test_people_access_is_canonical_and_revokes_event_access(env):
+    from festops.models_ext import EventPermissionGrant
+
+    db = SessionLocal()
+    db.add(EventPermissionGrant(
+        user_id=env["v2"], event_id=env["e1"], permission="inventory.view",
+        granted_by_id=env["core"],
+    ))
+    db.commit()
+
+    # People & Access grants the single event-level permission.
+    granted = c.put(f"/api/v1/users/{env['v2']}/scopes", json=[env["e1"]], headers=H("core"))
+    assert granted.status_code == 200
+    assert c.get(f"/api/v1/events/{env['e1']}", headers=H("v2")).status_code == 200
+
+    # Removing that grant revokes the event and retires the legacy module grant.
+    revoked = c.put(f"/api/v1/users/{env['v2']}/scopes", json=[], headers=H("core"))
+    assert revoked.status_code == 200
+    assert c.get(f"/api/v1/events/{env['e1']}", headers=H("v2")).status_code == 404
+    assert db.query(EventPermissionGrant).filter_by(user_id=env["v2"], event_id=env["e1"]).count() == 0
+    db.close()

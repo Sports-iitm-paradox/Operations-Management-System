@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from .models import Audit, Event, EventScope, User, Notification
 from .models_ext import (
     EventReadinessCheck, Document, DocumentVersion, Participant, Task, TaskComment, TaskDependency,
-    Team, Vertical, Winner, VerticalMember, EventAssignment, TaskTemplate, TaskReminderLog, DocumentAttachment, EventPermissionGrant,
+    Team, Vertical, Winner, VerticalMember, EventAssignment, TaskTemplate, TaskReminderLog, DocumentAttachment,
 )
 from .security import MANAGE, current_user, get_db, require, visible_events
 from .services import row
@@ -250,12 +250,7 @@ def list_event_assignments(eid: str, db=Depends(get_db), u=Depends(current_user)
     from .security import check_event
     check_event(db,u,eid)
     assignments=[{**row(a),"source":"EVENT_ASSIGNMENT","access_label":a.assignment_role,"permission":"Event responsibility"} for a in db.query(EventAssignment).filter_by(event_id=eid).order_by(EventAssignment.assignment_role).all()]
-    grants=db.query(EventPermissionGrant).filter_by(event_id=eid).all()
     seen_users={a["user_id"] for a in assignments}
-    for g in grants:
-        if g.user_id not in seen_users:
-            assignments.append({"id":g.id,"event_id":eid,"user_id":g.user_id,"assignment_role":"Event access","vertical_id":None,"source":"EVENT_ACCESS","access_label":"Event access","permission":g.permission})
-            seen_users.add(g.user_id)
     # People & Access stores event visibility in EventScope. Include those
     # grants too, otherwise users who were scoped from the People page appear
     # to have no place in the event workspace team.
@@ -294,19 +289,26 @@ def delete_event_assignment(eid: str, assignment_id: str, db=Depends(get_db), u=
 def can_read_task(db, user, task):
     if user.role in {"CORE", "DEPUTY_CORE"}:
         return True
+    # Event-scoped tasks are protected by the same central grant even when a
+    # user was previously assigned the task. Personal department-wide tasks
+    # (without an event_id) retain their existing assignment visibility.
+    if task.event_id is not None:
+        allowed = visible_events(db, user)
+        if allowed is not None and task.event_id not in allowed:
+            return False
     if task.assigned_to == user.id or task.assigned_by == user.id:
         return True
     if user.role not in MANAGE:
         return False
-    if task.event_id is None:
-        return True
-    allowed = visible_events(db, user)
-    return allowed is None or task.event_id in allowed
+    return task.event_id is None or task.event_id in (visible_events(db, user) or set())
 
 
-def require_task_access(db, user, task):
+def require_task_access(db, user, task, *, conceal_existence=True):
     if not can_read_task(db, user, task):
-        # Keep task ids from becoming a cross-event existence oracle.
+        # Read endpoints conceal task existence. Mutation endpoints return 403
+        # for an existing personal task, matching their owner/manager contract.
+        if not conceal_existence and task.event_id is None:
+            raise HTTPException(403, "You do not have permission for this task")
         raise HTTPException(404, "Not found")
 
 
@@ -505,7 +507,7 @@ def update_task(tid: str, b: TaskPatch, db=Depends(get_db), u=Depends(require("t
 @api_ext.post("/tasks/{tid}/status")
 def set_task_status(tid: str, b: TaskStatusIn, db=Depends(get_db), u=Depends(current_user)):
     t = get_or_404(db, Task, tid)
-    require_task_access(db, u, t)
+    require_task_access(db, u, t, conceal_existence=False)
     # The assignee may move their own task; anyone else needs MANAGE —
     # same "owner-or-manager" shape as festops.services.permitted() for
     # issues, kept simple since tasks have no separation-of-duties rule.
@@ -550,7 +552,7 @@ def list_task_comments(tid: str, db=Depends(get_db), u=Depends(current_user)):
 @api_ext.post("/tasks/{tid}/comments", status_code=201)
 def add_task_comment(tid: str, b: TaskCommentIn, db=Depends(get_db), u=Depends(current_user)):
     t = get_or_404(db, Task, tid)
-    require_task_access(db, u, t)
+    require_task_access(db, u, t, conceal_existence=False)
     if u.role not in MANAGE and t.assigned_to != u.id:
         raise HTTPException(403, "You do not have permission for this action")
     comment = b.comment.strip()

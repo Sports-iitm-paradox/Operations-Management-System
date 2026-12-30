@@ -7,8 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Mapped
 
 from .models import Base, PK, FK, S, D, now, Event, User, Audit, Notification
-from .models_ext import EventAssignment, EventPermissionGrant
-from .security import current_user, get_db, GLOBAL
+from .security import current_user, get_db, GLOBAL, has_event_access, visible_events
 from . import exporting as ex
 from .notification_service import notify_user
 
@@ -60,22 +59,12 @@ class Act(BaseModel):
 
 
 def allowed(db, user, event_id):
-    if user.role in GLOBAL:
-        return
-    if db.query(EventAssignment).filter_by(event_id=event_id, user_id=user.id).first():
-        return
-    if db.query(EventPermissionGrant).filter_by(event_id=event_id, user_id=user.id).first():
-        return
-    raise HTTPException(404, "Event not found")
+    if not has_event_access(db, user, event_id):
+        raise HTTPException(404, "Event not found")
 
 
 def can_access_event(db, user, event_id):
-    if user.role in GLOBAL:
-        return True
-    return bool(
-        db.query(EventAssignment).filter_by(event_id=event_id, user_id=user.id).first()
-        or db.query(EventPermissionGrant).filter_by(event_id=event_id, user_id=user.id).first()
-    )
+    return has_event_access(db, user, event_id)
 
 
 def run_sla_sweep(db):
@@ -173,15 +162,8 @@ def listing(
         allowed(db, user, event_id)
         query = query.filter(Dispatch.event_id == event_id)
     elif user.role not in GLOBAL:
-        visible = {
-            row.event_id for row in db.query(EventAssignment).filter_by(user_id=user.id).all()
-        } | {
-            row.event_id for row in db.query(EventPermissionGrant).filter_by(user_id=user.id).all()
-        }
-        query = query.filter(
-            (Dispatch.created_by == user.id) | (Dispatch.assigned_to == user.id)
-            | Dispatch.event_id.in_(visible)
-        )
+        visible = visible_events(db, user) or set()
+        query = query.filter(Dispatch.event_id.in_(visible))
     if status:
         query = query.filter(Dispatch.status == status)
     if priority:
@@ -345,9 +327,8 @@ def export_dispatch_requests(
         allowed(db, user, event_id)
         query = query.filter(Dispatch.event_id == event_id)
     elif user.role not in GLOBAL:
-        visible = {x.event_id for x in db.query(EventAssignment).filter_by(user_id=user.id).all()}
-        visible |= {x.event_id for x in db.query(EventPermissionGrant).filter_by(user_id=user.id).all()}
-        query = query.filter((Dispatch.created_by == user.id) | (Dispatch.assigned_to == user.id) | Dispatch.event_id.in_(visible))
+        visible = visible_events(db, user) or set()
+        query = query.filter(Dispatch.event_id.in_(visible))
     head = ["Request ID", "Event ID", "Venue", "Title", "Description", "Category", "Priority", "Status",
             "Created by", "Assigned to", "Acknowledged by", "Created at", "Updated at", "Due at",
             "Overdue", "Age minutes", "Resolution"]
