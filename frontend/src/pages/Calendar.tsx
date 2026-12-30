@@ -818,6 +818,7 @@ export default function Calendar() {
                 <div className="timeline-time-col">
                   <span className="time-large">{startParts.time}</span>
                   <span className="time-ampm">{startParts.ampm}</span>
+                  <span className="time-end">to {fmtT(s.ends_at)}</span>
                 </div>
                 <div className="timeline-line-marker">
                   <div className="marker-dot" />
@@ -908,6 +909,7 @@ export default function Calendar() {
                 month: dObj.toLocaleString([], { month: "short" }).toUpperCase(),
                 title: ev.event_name,
                 category: ev.stage,
+                time: `${fmtT(ev.starts_at)} – ${fmtT(ev.ends_at)}`,
                 role: ev.staff?.find((x: any) => x.user_id === me?.id)?.kind || "Event access",
               };
             }).map((item) => (
@@ -936,11 +938,9 @@ export default function Calendar() {
                     <span className="upcoming-title">{item.title}</span>
 
                     <div className="upcoming-meta">
-
+                      <span className="upcoming-time">{item.time}</span>
                       <span className="upcoming-cat">{item.category}</span>
-
                       <Chip v={item.role} />
-
                     </div>
 
                   </div>

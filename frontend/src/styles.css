@@ -910,8 +910,8 @@ p {
 }
 
 .timeline-time-col {
-  width: 58px;
-  flex-shrink: 0;
+  width: 76px;
+  flex: 0 0 76px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -930,6 +930,15 @@ p {
   font-weight: 600;
   color: var(--mu);
   margin-top: 2px;
+}
+
+.time-end {
+  font-size: 10px;
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--mu-light, var(--mu));
+  margin-top: 5px;
+  white-space: nowrap;
 }
 
 .timeline-line-marker {
@@ -1053,9 +1062,12 @@ p {
 }
 
 .upcoming-left {
-  display: flex;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
   align-items: center;
-  gap: 16px;
+  gap: 14px;
+  flex: 1;
+  min-width: 0;
 }
 
 .date-box {
@@ -1087,19 +1099,35 @@ p {
 .upcoming-info {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
 }
 
 .upcoming-title {
+  display: block;
+  width: 100%;
   font-size: 14.5px;
   font-weight: 700;
+  line-height: 1.35;
   color: var(--fg);
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .upcoming-meta {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.upcoming-time {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ac);
+  white-space: nowrap;
 }
 
 .upcoming-cat {
@@ -2461,3 +2489,46 @@ html.ground-mode .ground-action-heading b{font-size:16px}
 
 .top-notifications{position:relative;display:inline-grid;place-items:center;width:38px;height:38px;border:1px solid var(--border,#d9e0e8);border-radius:12px;background:var(--surface,#fff);color:var(--fg,#172033);cursor:pointer}
 .top-notifications span{position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#d83a45;color:#fff;font-size:10px;font-weight:800;display:grid;place-items:center;border:2px solid var(--surface,#fff)}
+
+
+/* Calendar readability and consistent event alignment */
+.timeline-card-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.upcoming-card {
+  gap: 12px;
+}
+
+.upcoming-card > .row-card-chevron {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 560px) {
+  .timeline-time-col {
+    width: 58px;
+    flex-basis: 58px;
+  }
+
+  .timeline-item {
+    gap: 8px;
+  }
+
+  .timeline-card {
+    padding: 12px;
+  }
+
+  .upcoming-card {
+    padding: 11px 12px;
+  }
+
+  .upcoming-left {
+    grid-template-columns: 42px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .upcoming-meta {
+    gap: 6px;
+  }
+}
