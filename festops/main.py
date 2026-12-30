@@ -202,7 +202,7 @@ def duties(session_id: str | None = None, event_id: str | None = None, user_id: 
             for d, session, event, person in rows]
 @api.post("/duties", status_code=201)
 def assign(b: DutyIn, db=Depends(get_db), u=Depends(require("duty.assign"))):
-    s = get_or_404(db, EventSession, b.session_id); x = get_or_404(db, User, b.user_id)
+    s = get_or_404(db, EventSession, b.session_id); check_event(db, u, s.event_id); x = get_or_404(db, User, b.user_id)
     if not x.active: raise HTTPException(422, "User is inactive")
     clash = sv.conflicts(db, x.id, utc(s.starts_at), utc(s.ends_at))
     if clash:
@@ -643,6 +643,7 @@ class DutyPatch(BaseModel):
 @api.patch("/duties/{did}")
 def patch_duty(did: str, b: DutyPatch, db=Depends(get_db), u=Depends(require("duty.assign"))):
     d = get_or_404(db, Duty, did)
+    session = get_or_404(db, EventSession, d.session_id); check_event(db, u, session.event_id)
     if d.status in ("COMPLETED", "CANCELLED"): raise HTTPException(409, "Completed or cancelled duties are immutable")
     data = b.model_dump(exclude_unset=True); reason = data.pop("reason")
     user_id = data.get("user_id", d.user_id); x = get_or_404(db, User, user_id)
@@ -651,7 +652,6 @@ def patch_duty(did: str, b: DutyPatch, db=Depends(get_db), u=Depends(require("du
     if end <= start: raise HTTPException(422, "Duty end must be after start")
     clashes = sv.conflicts(db, user_id, start, end, exclude=d.id)
     if clashes: raise HTTPException(409, {"message":"Scheduling conflict", "conflicts":[sv.row(c) for c in clashes]})
-    session = get_or_404(db, EventSession, d.session_id)
     before = {"user_id":d.user_id,"kind":d.kind,"starts_at":str(d.starts_at),"ends_at":str(d.ends_at),"venue":session.venue}
     d.user_id=user_id; d.kind=data.get("kind",d.kind); d.starts_at=start; d.ends_at=end
     if "venue" in data: session.venue = (data["venue"] or "").strip() or None
@@ -666,13 +666,14 @@ def patch_duty(did: str, b: DutyPatch, db=Depends(get_db), u=Depends(require("du
 @api.delete("/duties/{did}")
 def delete_duty(did: str, b: ReasonIn, db=Depends(get_db), u=Depends(require("duty.assign"))):
     d = get_or_404(db, Duty, did)
+    session = get_or_404(db, EventSession, d.session_id); check_event(db, u, session.event_id)
     if d.status != "ASSIGNED" or d.ack_at or d.checked_in_at: raise HTTPException(409, "Only untouched assigned duties can be deleted. Cancel duties that have started their workflow.")
     sv.audit(db,u,"duty.delete","duty",d.id,{"user_id":d.user_id,"kind":d.kind,"session_id":d.session_id},None,b.reason)
     db.delete(d); commit(db); return {"ok":True,"deleted_id":did}
 
 @api.patch("/sessions/{sid}")
-def patch_session(sid: str, b: SessionPatch, db=Depends(get_db), u=Depends(require("event.write"))):
-    s = get_or_404(db, EventSession, sid); d = b.model_dump(exclude_unset=True)
+def patch_session(sid: str, b: SessionPatch, db=Depends(get_db), u=Depends(require("session.edit"))):
+    s = get_or_404(db, EventSession, sid); check_event(db, u, s.event_id); d = b.model_dump(exclude_unset=True)
     for k in ("starts_at", "ends_at"):
         if k in d and d[k]: d[k] = utc(d[k])
     if utc(d.get("ends_at", s.ends_at)) <= utc(d.get("starts_at", s.starts_at)): raise HTTPException(422, "ends_at must be after starts_at")
@@ -690,12 +691,13 @@ def patch_session(sid: str, b: SessionPatch, db=Depends(get_db), u=Depends(requi
 @api.post("/duties/{did}/cancel")
 def cancel_duty(did: str, b: ReasonIn, db=Depends(get_db), u=Depends(require("duty.assign"))):
     d = get_or_404(db, Duty, did)
+    session = get_or_404(db, EventSession, d.session_id); check_event(db, u, session.event_id)
     if d.status in ("COMPLETED", "CANCELLED"): raise HTTPException(409, f"Duty is already {d.status}")
     d.status = "CANCELLED"; sv.audit(db, u, "duty.cancel", "duty", d.id, {"user": d.user_id}, None, b.reason)
     create_user_notification(db, d.user_id, "Duty cancelled", b.reason, "DUTY", "HIGH", "/duties"); commit(db); return sv.duty_view(d)
 @api.post("/duties/{did}/reassign")
 def reassign(did: str, b: ReassignIn, db=Depends(get_db), u=Depends(require("duty.assign"))):
-    d = get_or_404(db, Duty, did); x = get_or_404(db, User, b.user_id)
+    d = get_or_404(db, Duty, did); session = get_or_404(db, EventSession, d.session_id); check_event(db, u, session.event_id); x = get_or_404(db, User, b.user_id)
     if d.status in ("COMPLETED", "CANCELLED"): raise HTTPException(409, f"Duty is already {d.status}")
     if not x.active: raise HTTPException(422, "User is inactive")
     if x.id == d.user_id: raise HTTPException(422, "Already assigned to this person")

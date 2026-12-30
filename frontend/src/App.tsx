@@ -131,10 +131,10 @@ function ShellHeader() {
       <div className="top-actions">
         <span className={"connection-pill " + (online ? "is-online" : "is-offline")} title={online ? "Connection available" : "Offline: live data actions may fail"}><i />{online ? "Online" : "Offline"}</span>
         {installPrompt && <button className="install-app-btn" onClick={installApp}>Install app</button>}
-        <button className="command-trigger" onClick={()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true}))}><Icon n="search" s={16}/> <span>Quick jump</span><kbd>⌘ K</kbd></button>
+
         {isCalendar && (
           <button
-            className="icon-btn"
+            className="icon-btn calendar-search-trigger"
             aria-label="Search schedule"
             onClick={() => nav("/calendar?search=1")}
           >
@@ -189,11 +189,7 @@ function GroundQuickActions(){
   </div>
 }
 
-function QuickLaunch({close}:{close:()=>void}){const me=useMe();const [q,setQ]=useState("");const items=[...navGroups.flatMap(g=>g.items),...((me?.role==="CORE"||me?.role==="DEPUTY_CORE")?[{to:"/announcements",label:"Announcements",icon:"bell"}]:[])].filter(x=>(x.label+" "+x.to).toLowerCase().includes(q.toLowerCase()));const nav=useNavigate();return <div className="command-overlay" onMouseDown={e=>e.target===e.currentTarget&&close()}><div className="command-box"><div className="command-input"><Icon n="search" s={20}/><input autoFocus placeholder="Jump to a workspace…" value={q} onChange={e=>setQ(e.target.value)}/><kbd>ESC</kbd></div>{items.map(x=><button key={x.to} onClick={()=>{nav(x.to);close()}}><Icon n={x.icon} s={18}/>{x.label}<span>{x.to}</span></button>)}<div className="command-foot">Navigate instantly · Esc to close</div></div></div>}
-
 export default function App() {
-  const [palette,setPalette]=useState(false);
-  useEffect(()=>{const handler=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setPalette(v=>!v)}if(e.key==="Escape")setPalette(false)};window.addEventListener("keydown",handler);return ()=>window.removeEventListener("keydown",handler)},[]);
   return (
     <Routes>
       <Route path="/login" element={hasToken() ? <Navigate to="/" replace /> : <Login />} />
@@ -266,7 +262,6 @@ export default function App() {
                 <div className="home-indicator" />
               </nav>
               </div>
-              {palette && <QuickLaunch close={()=>setPalette(false)}/>}
               <GroundQuickActions />
             </div>
           )

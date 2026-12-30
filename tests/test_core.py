@@ -16,7 +16,7 @@ def env():
     t = now().replace(microsecond=0)
     s1 = EventSession(event_id=e1.id, stage="A", starts_at=t, ends_at=t + dt.timedelta(hours=1))
     s2 = EventSession(event_id=e2.id, stage="B", starts_at=t + dt.timedelta(minutes=70), ends_at=t + dt.timedelta(hours=2))  # inside turnaround window of s1
-    db.add_all([s1, s2]); db.flush(); db.add(EventScope(user_id=ids["co"], event_id=e1.id)); db.commit()
+    db.add_all([s1, s2]); db.flush(); db.add_all([EventScope(user_id=ids["co"], event_id=e1.id), EventScope(user_id=ids["sup"], event_id=e1.id)]); db.commit()
     ids.update(e1=e1.id, e2=e2.id, s1=s1.id, s2=s2.id); return ids
 c = TestClient(app)
 def H(k): return {"Authorization": "Bearer " + c.post("/api/v1/auth/login", json={"email": f"{k}@t.invalid", "password": PW}).json()["access_token"]}
@@ -249,3 +249,18 @@ def test_personal_calendar_includes_own_backup_duty_without_event_scope(env):
     assert [{"user_id": x["user_id"], "kind": x["kind"]} for x in target["staff"]] == [
         {"user_id": backup_id, "kind": "BACKUP"}
     ]
+
+
+def test_super_coordinator_can_manage_schedule_only_in_scoped_event(env):
+    sup = H("sup")
+    start = now().replace(microsecond=0) + dt.timedelta(days=1)
+    patch = {"stage": "A - Updated", "starts_at": start.isoformat(), "ends_at": (start + dt.timedelta(hours=2)).isoformat(), "venue": "Main Arena"}
+    allowed = c.patch(f"/api/v1/sessions/{env['s1']}", json=patch, headers=sup)
+    assert allowed.status_code == 200 and allowed.json()["stage"] == "A - Updated"
+    assert c.patch(f"/api/v1/sessions/{env['s2']}", json=patch, headers=sup).status_code == 404
+    assert c.patch(f"/api/v1/sessions/{env['s1']}", json=patch, headers=H("v1")).status_code == 403
+    person = c.post("/api/v1/users", json={"email":"schedule-scope-test@t.invalid","name":"Schedule Scope Test","role":"VOLUNTEER","password":PW}, headers=H("core"))
+    assert person.status_code == 201
+    assigned = c.post("/api/v1/duties", json={"session_id": env["s1"], "user_id": person.json()["id"], "kind": "BACKUP"}, headers=sup)
+    assert assigned.status_code == 201
+    assert c.post("/api/v1/duties", json={"session_id": env["s2"], "user_id": person.json()["id"], "kind": "BACKUP"}, headers=sup).status_code == 404

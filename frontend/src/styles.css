@@ -2574,3 +2574,6 @@ html.ground-mode .ground-action-heading b{font-size:16px}
 @media(min-width:700px) and (max-width:899px){.top{padding-left:16px!important;padding-right:16px!important}.top .brand-text{font-size:14px}.top-actions{gap:6px}.command-trigger{padding:8px}.command-trigger kbd{display:none}}
 
 .event-access-panel{border:1px solid var(--oms-card-border,#e3e9f1)!important;border-radius:15px!important;padding:16px!important;background:#fbfcfe!important}.event-access-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}.event-access-heading p{margin:4px 0 0}.event-access-panel label.check{display:flex;align-items:center;gap:10px;padding:10px 11px;margin:5px 0;border:1px solid #e8edf3;border-radius:10px;background:#fff}.issue-card{width:100%;text-align:left;margin:8px 0;border:1px solid var(--oms-card-border,#e3e9f1)!important;border-radius:15px!important;background:#fff!important;box-shadow:0 3px 12px rgba(27,46,74,.03)!important}.issue-card:focus-visible,.member.card:focus-visible,.staffing-session:focus-visible{outline:3px solid #8bbcff;outline-offset:2px}
+
+/* Desktop uses the persistent left navigation; keep the compact schedule search only on mobile. */
+@media (min-width: 700px) { .calendar-search-trigger { display: none !important; } }

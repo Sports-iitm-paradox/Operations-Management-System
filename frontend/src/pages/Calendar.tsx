@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api";
 
-import { ASSIGNERS, LIVE, useMe } from "../me";
+import { SCHEDULE_MANAGERS, LIVE, useMe } from "../me";
 
 import {
 
@@ -377,13 +377,33 @@ export default function Calendar() {
 
   const me = useMe();
 
-  const canAssign = ASSIGNERS.includes(me?.role);
+  const canAssign = SCHEDULE_MANAGERS.includes(me?.role);
 
   const [anchorDate, setAnchorDate] = useState(() => new Date());
 
   const [sel, setSel] = useState(() => dayKey(new Date()));
 
   const [openId, setOpenId] = useState<string | null>(null);
+  const [sessionEditOpen, setSessionEditOpen] = useState(false);
+  const [sessionForm, setSessionForm] = useState({ stage: "", starts_at: "", ends_at: "", venue: "" });
+  const canManageSchedule = ["CORE", "DEPUTY_CORE", "SUPER_COORDINATOR"].includes(me?.role);
+  const qc = useQueryClient();
+
+  const sessionUpdate = useMutation({
+    mutationFn: () => api(`/sessions/${openId}`, "PATCH", {
+      stage: sessionForm.stage.trim(),
+      starts_at: new Date(sessionForm.starts_at).toISOString(),
+      ends_at: new Date(sessionForm.ends_at).toISOString(),
+      venue: sessionForm.venue.trim() || null,
+    }),
+    onSuccess: () => {
+      setSessionEditOpen(false);
+      qc.invalidateQueries({ queryKey: ["cal"] });
+      qc.invalidateQueries({ queryKey: ["event-workspace-sessions"] });
+      qc.invalidateQueries({ queryKey: ["event-workspace-duties"] });
+      qc.invalidateQueries({ queryKey: ["duties"] });
+    },
+  });
 
   const [viewMode, setViewMode] = useState<"week" | "month">("week");
   const [showAllUpcoming, setShowAllUpcoming] = useState(false);
@@ -930,7 +950,7 @@ export default function Calendar() {
 
                 className="upcoming-card"
 
-                onClick={() => setOpenId(item.id)}
+                onClick={() => { setOpenId(item.id); setSessionEditOpen(false); sessionUpdate.reset(); }}
 
               >
 
@@ -978,7 +998,7 @@ export default function Calendar() {
 
           title={`${open.event_name}: ${open.stage}`}
 
-          onClose={() => setOpenId(null)}
+          onClose={() => { setOpenId(null); setSessionEditOpen(false); sessionUpdate.reset(); }}
 
         >
 
@@ -1060,7 +1080,38 @@ export default function Calendar() {
 
           )}
 
-          <h4>Staffing</h4>
+          {canManageSchedule && (
+            <div className="calendar-session-edit" style={{ marginBottom: 18 }}>
+              {!sessionEditOpen ? (
+                <button className="ghost" type="button" onClick={() => {
+                  const localValue = (value: string) => {
+                    const d = new Date(value);
+                    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+                  };
+                  setSessionForm({ stage: open.stage || "", starts_at: localValue(open.starts_at), ends_at: localValue(open.ends_at), venue: open.venue || "" });
+                  setSessionEditOpen(true);
+                }}>Edit session details</button>
+              ) : (
+                <div className="panel" style={{ padding: 14 }}>
+                  <h4 style={{ marginTop: 0 }}>Edit session details</h4>
+                  <Field l="Session name / stage"><input value={sessionForm.stage} onChange={e => setSessionForm(v => ({ ...v, stage: e.target.value }))} /></Field>
+                  <div className="form-grid-two">
+                    <Field l="Start time"><input type="datetime-local" value={sessionForm.starts_at} onChange={e => setSessionForm(v => ({ ...v, starts_at: e.target.value }))} /></Field>
+                    <Field l="End time"><input type="datetime-local" value={sessionForm.ends_at} onChange={e => setSessionForm(v => ({ ...v, ends_at: e.target.value }))} /></Field>
+                  </div>
+                  <Field l="Venue"><input value={sessionForm.venue} onChange={e => setSessionForm(v => ({ ...v, venue: e.target.value }))} placeholder="Enter venue" /></Field>
+                  <p className="mu small">Changing the session time also updates its active duty timings.</p>
+                  <Err e={sessionUpdate.error} />
+                  <div className="btns">
+                    <button className="btn" type="button" disabled={sessionUpdate.isPending || !sessionForm.stage.trim() || !sessionForm.starts_at || !sessionForm.ends_at || new Date(sessionForm.ends_at) <= new Date(sessionForm.starts_at)} onClick={() => sessionUpdate.mutate()}>{sessionUpdate.isPending ? "Saving…" : "Save changes"}</button>
+                    <button className="ghost" type="button" onClick={() => { setSessionEditOpen(false); sessionUpdate.reset(); }}>Cancel</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <h4>Staffing & duty assignments</h4>
 
           {open.staff.length === 0 && <Empty t="Nobody assigned yet." />}
 
