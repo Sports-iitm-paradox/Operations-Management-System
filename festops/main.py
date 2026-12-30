@@ -711,16 +711,49 @@ def reassign(did: str, b: ReassignIn, db=Depends(get_db), u=Depends(require("dut
 
 @api.get("/calendar")
 def calendar(start: dt.datetime, end: dt.datetime, db=Depends(get_db), u=Depends(current_user)):
-    v = visible_events(db, u)
-    q = db.query(EventSession, Event).join(Event, Event.id == EventSession.event_id).filter(EventSession.starts_at < utc(end), EventSession.ends_at > utc(start)).order_by(EventSession.starts_at)
-    if v is not None: q = q.filter(EventSession.event_id.in_(v))
-    rows = q.limit(500).all(); ids = [x.id for x, _ in rows]  # three queries total, however many sessions
+    # People & Access grants event-wide visibility. A person's own active duty is
+    # also sufficient to put that session on their personal calendar, even if
+    # an event scope was not separately granted.
+    scoped_events = visible_events(db, u)
+    visible = scoped_events
+    if scoped_events is not None:
+        assigned_event_ids = {
+            row[0] for row in db.query(EventSession.event_id)
+            .join(Duty, Duty.session_id == EventSession.id)
+            .filter(Duty.user_id == u.id, Duty.status != "CANCELLED")
+            .distinct().all()
+        }
+        visible = set(scoped_events) | assigned_event_ids
+
+    q = db.query(EventSession, Event).join(Event, Event.id == EventSession.event_id).filter(
+        EventSession.starts_at < utc(end), EventSession.ends_at > utc(start)
+    ).order_by(EventSession.starts_at)
+    if visible is not None:
+        q = q.filter(EventSession.event_id.in_(visible))
+    rows = q.limit(500).all()
+    ids = [x.id for x, _ in rows]
     ds = db.query(Duty).filter(Duty.session_id.in_(ids), Duty.status != "CANCELLED").all() if ids else []
-    names = {x.id: x.name for x in db.query(User.id, User.name).filter(User.id.in_({d.user_id for d in ds}))} if ds else {}; by = {}
-    for d in ds: by.setdefault(d.session_id, []).append(d)
-    return [{**sv.row(s_), "event_name": e.name, "event_code": e.code, "event_status": e.status, "meet_url": e.meet_url, "stream_url": e.stream_url,
-             "staff": [{"duty_id": d.id, "user_id": d.user_id, "name": names.get(d.user_id), "kind": d.kind, "status": d.status, "checked_in": bool(d.checked_in_at)} for d in by.get(s_.id, [])],
-             "missing": [k for k in ("POC", "BACKUP", "COORDINATOR") if not any(d.kind == k for d in by.get(s_.id, []))]} for s_, e in rows]
+    names = {x.id: x.name for x in db.query(User.id, User.name).filter(User.id.in_({d.user_id for d in ds}))} if ds else {}
+    by = {}
+    for d in ds:
+        by.setdefault(d.session_id, []).append(d)
+
+    result = []
+    for session, event in rows:
+        session_duties = by.get(session.id, [])
+        # If the user only sees this event because they personally hold a duty,
+        # do not disclose other staff members' assignments in the calendar.
+        if scoped_events is not None and event.id not in scoped_events:
+            session_duties = [d for d in session_duties if d.user_id == u.id]
+        staff = [{"duty_id": d.id, "user_id": d.user_id, "name": names.get(d.user_id),
+                  "kind": d.kind, "status": d.status, "checked_in": bool(d.checked_in_at)}
+                 for d in session_duties]
+        result.append({**sv.row(session), "event_name": event.name, "event_code": event.code,
+                       "event_status": event.status, "meet_url": event.meet_url,
+                       "stream_url": event.stream_url, "staff": staff,
+                       "missing": [kind for kind in ("POC", "BACKUP", "COORDINATOR")
+                                   if not any(d.kind == kind for d in by.get(session.id, []))]})
+    return result
 
 @api.get("/reports/workload")
 def workload(db=Depends(get_db), u=Depends(require("user.list"))):

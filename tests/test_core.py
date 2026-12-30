@@ -225,3 +225,27 @@ def test_backup_duty_is_consistent_across_roster_event_and_personal_schedule(env
 
     event_view = c.get("/api/v1/duties", params={"event_id": env["e1"]}, headers=H("core"))
     assert any(x["id"] == duty_id and x["kind"] == "BACKUP" for x in event_view.json())
+
+
+def test_personal_calendar_includes_own_backup_duty_without_event_scope(env):
+    # v2 has no People & Access scope for E2, but an assigned BACKUP duty
+    # must still make the session visible on their personal calendar.
+    person = c.post("/api/v1/users", json={
+        "email": "calendar-backup@t.invalid", "name": "Calendar Backup",
+        "role": "VOLUNTEER", "password": PW
+    }, headers=H("core"))
+    assert person.status_code == 201
+    backup_id = person.json()["id"]
+    created = c.post("/api/v1/duties", json={
+        "session_id": env["s2"], "user_id": backup_id, "kind": "BACKUP"
+    }, headers=H("dep"))
+    assert created.status_code == 201
+    start = (now() - dt.timedelta(days=1)).isoformat()
+    end = (now() + dt.timedelta(days=1)).isoformat()
+    response = c.get("/api/v1/calendar", params={"start": start, "end": end}, headers={"Authorization": "Bearer " + c.post("/api/v1/auth/login", json={"email": "calendar-backup@t.invalid", "password": PW}).json()["access_token"]})
+    assert response.status_code == 200
+    sessions = response.json()
+    target = next(item for item in sessions if item["id"] == env["s2"])
+    assert [{"user_id": x["user_id"], "kind": x["kind"]} for x in target["staff"]] == [
+        {"user_id": backup_id, "kind": "BACKUP"}
+    ]

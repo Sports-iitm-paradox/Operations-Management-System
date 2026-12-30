@@ -810,9 +810,8 @@ export default function Calendar() {
         <div className="timeline-list">
           {agenda.map((s: any) => {
             const startParts = fmtTimeParts(s.starts_at);
-            const pocAssigned = !s.missing?.includes("POC");
-            const coord = s.staff?.find((x: any) => x.kind === "COORDINATOR");
-            const roleBadge = coord?.kind || (pocAssigned ? "POC" : "ATTEND");
+            const myDuty = s.staff?.find((x: any) => x.user_id === me?.id);
+            const roleBadge = myDuty?.kind || "Event access";
 
             return (
               <div key={s.id} className="timeline-item">
@@ -909,7 +908,7 @@ export default function Calendar() {
                 month: dObj.toLocaleString([], { month: "short" }).toUpperCase(),
                 title: ev.event_name,
                 category: ev.stage,
-                role: ev.staff?.[0]?.kind || "Unassigned",
+                role: ev.staff?.find((x: any) => x.user_id === me?.id)?.kind || "Event access",
               };
             }).map((item) => (
               <button
