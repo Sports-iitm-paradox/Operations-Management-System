@@ -179,7 +179,7 @@ def own_duty(db, u, did):
 @api.get("/duties/my-duties")
 def my_duties(db=Depends(get_db), u=Depends(current_user)):
     rows = db.query(Duty, EventSession, Event).join(EventSession, EventSession.id == Duty.session_id).join(Event, Event.id == EventSession.event_id).filter(Duty.user_id == u.id).order_by(Duty.starts_at).limit(500).all()
-    return [{**sv.duty_view(d), "stage": s_.stage, "venue": s_.venue, "event_name": e_.name, "meet_url": e_.meet_url, "stream_url": e_.stream_url} for d, s_, e_ in rows]
+    return [{**sv.duty_view(d), "user_name": u.name, "stage": s_.stage, "venue": s_.venue, "event_name": e_.name, "meet_url": e_.meet_url, "stream_url": e_.stream_url} for d, s_, e_ in rows]
 @api.get("/duties/coverage")
 def coverage(session_id: str, db=Depends(get_db), u=Depends(current_user)):
     s = get_or_404(db, EventSession, session_id); check_event(db, u, s.event_id)
@@ -187,16 +187,19 @@ def coverage(session_id: str, db=Depends(get_db), u=Depends(current_user)):
     by = {k: [d.user_id for d in ds if d.kind == k] for k in ("POC", "BACKUP", "COORDINATOR")}
     return {"session_id": session_id, "assignments": by, "missing": [k for k, v in by.items() if not v]}
 @api.get("/duties")
-def duties(session_id: str | None = None, user_id: str | None = None, limit: int = 100, offset: int = 0, db=Depends(get_db), u=Depends(current_user)):
-    q = db.query(Duty).join(EventSession, EventSession.id == Duty.session_id).order_by(Duty.starts_at); v = visible_events(db, u)
+def duties(session_id: str | None = None, event_id: str | None = None, user_id: str | None = None, limit: int = 100, offset: int = 0, db=Depends(get_db), u=Depends(current_user)):
+    q = db.query(Duty, EventSession, Event, User).join(EventSession, EventSession.id == Duty.session_id).join(Event, Event.id == EventSession.event_id).join(User, User.id == Duty.user_id).order_by(Duty.starts_at)
+    v = visible_events(db, u)
     if u.role == "VOLUNTEER": q = q.filter(Duty.user_id == u.id)
     elif v is not None: q = q.filter(EventSession.event_id.in_(v))
+    if event_id: q = q.filter(EventSession.event_id == event_id)
     if session_id: q = q.filter(Duty.session_id == session_id)
     if user_id: q = q.filter(Duty.user_id == user_id)
-    items = page(q, limit, offset)
-    session_ids = {d.session_id for d in items}
-    venues = {x.id: x.venue for x in db.query(EventSession).filter(EventSession.id.in_(session_ids)).all()} if session_ids else {}
-    return [{**sv.duty_view(d), "venue": venues.get(d.session_id)} for d in items]
+    rows = page(q, limit, offset)
+    return [{**sv.duty_view(d), "event_id": session.event_id, "stage": session.stage,
+             "event_name": event.name, "event_code": event.code, "venue": session.venue,
+             "user_name": person.name}
+            for d, session, event, person in rows]
 @api.post("/duties", status_code=201)
 def assign(b: DutyIn, db=Depends(get_db), u=Depends(require("duty.assign"))):
     s = get_or_404(db, EventSession, b.session_id); x = get_or_404(db, User, b.user_id)

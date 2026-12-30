@@ -66,8 +66,8 @@ export default function Dispatch() {
     },
   });
 
-  const eventNames = useMemo(() => new Map((events.data || []).map((e: any) => [e.id, e.name || e.code || e.id])), [events.data]);
-  const userNames = useMemo(() => new Map((users.data || []).map((u: any) => [u.id, u.name || u.email || u.id])), [users.data]);
+  const eventNames = useMemo(() => new Map((events.data || []).map((e: any) => [e.id, e.name || e.code || "Event unavailable"])), [events.data]);
+  const userNames = useMemo(() => new Map((users.data || []).map((u: any) => [u.id, u.name || u.email || "Member unavailable"])), [users.data]);
   const rows = useMemo(() => (queue.data || []).filter(r => {
     const haystack = `${r.title} ${r.description} ${r.venue} ${r.category} ${eventNames.get(r.event_id) || ""}`.toLowerCase();
     return (!search || haystack.includes(search.toLowerCase()))
@@ -150,7 +150,7 @@ export default function Dispatch() {
           return <article className="panel" key={r.id} style={{ padding: 18, marginBottom: 12, borderLeft: r.overdue ? "4px solid #c43d3d" : r.priority === "CRITICAL" ? "4px solid #d97706" : undefined }}>
             <div className="row-between" style={{ alignItems: "flex-start", gap: 12 }}>
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div className="mu small">{eventNames.get(r.event_id) || r.event_id} · {r.venue} · {r.category}</div>
+                <div className="mu small">{eventNames.get(r.event_id) || "Event unavailable"} · {r.venue} · {r.category}</div>
                 <h3 style={{ margin: "6px 0" }}>{r.title}</h3>
                 <p style={{ whiteSpace: "pre-wrap" }}>{r.description}</p>
               </div>
@@ -164,7 +164,7 @@ export default function Dispatch() {
               <div><div className="mu small">Raised</div><b>{dateLabel(r.created_at)}</b></div>
               <div><div className="mu small">Response deadline</div><b>{dateLabel(r.due_at)}</b></div>
               <div><div className="mu small">Age</div><b>{mins(r.age_minutes)}</b></div>
-              <div><div className="mu small">Assigned responder</div><b>{r.assigned_to ? userNames.get(r.assigned_to) || r.assigned_to : "Unassigned"}</b></div>
+              <div><div className="mu small">Assigned responder</div><b>{r.assigned_to ? userNames.get(r.assigned_to) || "Member unavailable" : "Unassigned"}</b></div>
             </div>
             {!closed && <div style={{ marginTop: 14 }}>
               <Field l="Update / resolution note"><input value={messages[r.id] || ""} onChange={e => setMessages(old => ({ ...old, [r.id]: e.target.value }))} placeholder="Add context for the next action…" /></Field>

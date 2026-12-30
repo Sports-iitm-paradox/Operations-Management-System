@@ -201,3 +201,27 @@ def test_people_access_is_canonical_and_revokes_event_access(env):
     assert c.get(f"/api/v1/events/{env['e1']}", headers=H("v2")).status_code == 404
     assert db.query(EventPermissionGrant).filter_by(user_id=env["v2"], event_id=env["e1"]).count() == 0
     db.close()
+
+def test_backup_duty_is_consistent_across_roster_event_and_personal_schedule(env):
+    # A BACKUP duty must resolve to the same event/session in every view.
+    created = c.post("/api/v1/duties", json={
+        "session_id": env["s1"], "user_id": env["v2"], "kind": "BACKUP"
+    }, headers=H("core"))
+    assert created.status_code == 201
+    duty_id = created.json()["id"]
+
+    roster = c.get("/api/v1/duties", params={"event_id": env["e1"], "limit": 500}, headers=H("core"))
+    assert roster.status_code == 200
+    item = next(x for x in roster.json() if x["id"] == duty_id)
+    assert item["kind"] == "BACKUP"
+    assert item["event_id"] == env["e1"]
+    assert item["event_name"] == "One"
+    assert item["stage"] == "A"
+    assert item["user_name"] == "v2"
+
+    personal = c.get("/api/v1/duties/my-duties", headers=H("v2"))
+    assert personal.status_code == 200
+    assert any(x["id"] == duty_id and x["kind"] == "BACKUP" and x["event_name"] == "One" for x in personal.json())
+
+    event_view = c.get("/api/v1/duties", params={"event_id": env["e1"]}, headers=H("core"))
+    assert any(x["id"] == duty_id and x["kind"] == "BACKUP" for x in event_view.json())

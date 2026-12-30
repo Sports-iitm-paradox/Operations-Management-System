@@ -8,7 +8,7 @@ import { Err, Empty, Field, Sheet, Chip, fmtDT } from "../ui";
 const humanize = (v:any) => {
  if (v == null || v === "") return "Not set";
  if (typeof v === "boolean") return v ? "Yes" : "No";
- if (typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(v)) return v;
+ if (typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(v)) return "Member unavailable";
  if (typeof v === "string") return v.replace(/_/g," ").toLowerCase().replace(/\b\w/g,(c)=>c.toUpperCase());
  return String(v);
 };
@@ -22,7 +22,7 @@ const auditAction = (action:string) => ({
 }[action] || action.replace(/^task\./,"").replace(/[._]/g," ").replace(/\b\w/g,(c)=>c.toUpperCase()));
 const auditSummary = (h:any, users:any[]) => {
  const a=h.after||{}, b=h.before||{};
- const person=(id:any)=>users.find((u:any)=>u.id===id)?.name||users.find((u:any)=>u.id===id)?.full_name||humanize(id);
+ const person=(id:any)=>users.find((u:any)=>u.id===id)?.name||users.find((u:any)=>u.id===id)?.full_name||"Member unavailable";
  if (h.action==="task.status") return `Status: ${humanize(a.status||b.status)}`;
  if (h.action==="task.create") {
   const parts=[a.priority&&`Priority: ${humanize(a.priority)}`,a.assigned_to&&`Assigned to: ${person(a.assigned_to)}`,a.deadline&&`Deadline: ${fmtDT(a.deadline)}`].filter(Boolean);

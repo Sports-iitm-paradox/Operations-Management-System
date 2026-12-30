@@ -225,7 +225,10 @@ def update_vertical(vid: str, b: VerticalPatch, db=Depends(get_db), u=Depends(re
 @api_ext.get("/verticals/{vid}/members")
 def list_vertical_members(vid: str, db=Depends(get_db), u=Depends(current_user)):
     get_or_404(db, Vertical, vid)
-    return [row(m) for m in db.query(VerticalMember).filter_by(vertical_id=vid).order_by(VerticalMember.created_at).all()]
+    members=db.query(VerticalMember).filter_by(vertical_id=vid).order_by(VerticalMember.created_at).all()
+    user_ids={m.user_id for m in members}
+    names={x.id:x.name for x in db.query(User.id,User.name).filter(User.id.in_(user_ids)).all()} if user_ids else {}
+    return [{**row(m),"user_name":names.get(m.user_id)} for m in members]
 
 @api_ext.post("/verticals/{vid}/members", status_code=201)
 def add_vertical_member(vid: str, body: VerticalMemberIn, db=Depends(get_db), u=Depends(require("department.assign"))):
@@ -249,7 +252,10 @@ def list_event_assignments(eid: str, db=Depends(get_db), u=Depends(current_user)
     get_or_404(db,Event,eid)
     from .security import check_event
     check_event(db,u,eid)
-    assignments=[{**row(a),"source":"EVENT_ASSIGNMENT","access_label":a.assignment_role,"permission":"Event responsibility"} for a in db.query(EventAssignment).filter_by(event_id=eid).order_by(EventAssignment.assignment_role).all()]
+    assignment_rows=db.query(EventAssignment).filter_by(event_id=eid).order_by(EventAssignment.assignment_role).all()
+    assignment_user_ids={a.user_id for a in assignment_rows}
+    assignment_names={x.id:x.name for x in db.query(User.id,User.name).filter(User.id.in_(assignment_user_ids)).all()} if assignment_user_ids else {}
+    assignments=[{**row(a),"user_name":assignment_names.get(a.user_id),"source":"EVENT_ASSIGNMENT","access_label":a.assignment_role,"permission":"Event responsibility"} for a in assignment_rows]
     seen_users={a["user_id"] for a in assignments}
     # People & Access stores event visibility in EventScope. Include those
     # grants too, otherwise users who were scoped from the People page appear
@@ -257,7 +263,8 @@ def list_event_assignments(eid: str, db=Depends(get_db), u=Depends(current_user)
     scoped_ids=[r[0] for r in db.query(EventScope.user_id).filter_by(event_id=eid).all()]
     for uid in scoped_ids:
         if uid not in seen_users:
-            assignments.append({"id":f"scope:{uid}:{eid}","event_id":eid,"user_id":uid,"assignment_role":"Event access","vertical_id":None,"source":"PEOPLE_ACCESS_SCOPE","access_label":"People & Access","permission":"Event access"})
+            person=db.query(User).filter_by(id=uid).first()
+            assignments.append({"id":f"scope:{uid}:{eid}","event_id":eid,"user_id":uid,"user_name":person.name if person else None,"assignment_role":"Event access","vertical_id":None,"source":"PEOPLE_ACCESS_SCOPE","access_label":"People & Access","permission":"Event access"})
             seen_users.add(uid)
     return assignments
 
