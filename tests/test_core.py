@@ -126,7 +126,7 @@ def make_xlsx():
 
 def test_import_requires_preview_and_is_idempotent(env):
     data, h = make_xlsx(), H("core"); P = "/api/v1/imports/workbook"
-    assert c.post(P + "/preview", content=data, headers=H("dep")).status_code == 403
+    deputy_preview = c.post(P + "/preview", content=data, headers=H("dep")); assert deputy_preview.status_code == 200
     r = c.post(P + "/preview", content=data, headers=h).json(); rep = r["report"]
     assert rep["new"]["events"] == 1 and rep["new"]["duties"] == 1 and rep["new"]["issues"] == 0 and len(rep["errors"]) == 1  # unknown event reported, not invented
     assert SessionLocal().query(Event).filter_by(code="IMP-1").count() == 0  # preview saved nothing
@@ -151,8 +151,12 @@ def test_exports_scoped_and_formula_safe(env):
     r = c.get("/api/v1/exports/issues?format=csv", headers=H("core")); assert r.status_code == 200 and "Reference" in r.text and "'=HYPERLINK(1)" in r.text
     assert c.get("/api/v1/exports/issues?format=xlsx", headers=H("core")).content[:2] == b"PK"
     assert c.get("/api/v1/exports/attendance", headers=H("core")).status_code == 200
+    assert c.get("/api/v1/exports/issues", headers=H("dep")).status_code == 200
     assert c.get("/api/v1/exports/issues", headers=H("v1")).status_code == 403
-    scoped = c.get("/api/v1/exports/duties", headers=H("co")).text; assert "Imported Event" not in scoped  # coordinator scope excludes unrelated events
+    assert c.get("/api/v1/exports/duties", headers=H("co")).status_code == 403
+    assert c.get("/api/v1/exports/duties", headers=H("sup")).status_code == 403
+    assert c.post("/api/v1/imports/workbook/preview", headers=H("dep")).status_code == 422  # deputy reaches validation, non-core roles are blocked
+    assert c.post("/api/v1/imports/workbook/preview", headers=H("co")).status_code == 403
 
 def test_audit_log_listing(env):
     d = c.get("/api/v1/audit-logs?action=duty", headers=H("dep")).json()

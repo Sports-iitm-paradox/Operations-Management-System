@@ -3511,3 +3511,24 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .cc-pending-heading>strong { white-space:nowrap; }
   .cc-pending-person { grid-template-columns:1fr; gap:8px; }
 }
+
+/* Vertical leadership roster: clear role hierarchy without decorative clutter. */
+.vertical-card-premium { display:flex; flex-direction:column; min-width:0; }
+.vertical-card-heading { display:flex; align-items:center; gap:12px; }
+.vertical-card-title { min-width:0; }
+.vertical-card-title h3 { margin:0 0 3px; }
+.vertical-card-title span { color:var(--mu); font-size:12px; }
+.vertical-description { min-height:0 !important; margin:12px 0 16px !important; }
+.vertical-roster { border-top:1px solid var(--ln); border-bottom:1px solid var(--ln); }
+.vertical-roster-row { display:grid; grid-template-columns:92px minmax(0,1fr); gap:10px; align-items:start; padding:11px 0; border-bottom:1px solid var(--ln); }
+.vertical-roster-row:last-child { border-bottom:0; }
+.vertical-role-label { color:var(--mu); font-size:12px; font-weight:650; }
+.vertical-roster-row strong { color:var(--fg); font-size:13px; font-weight:650; }
+.vertical-name-list { display:flex; flex-wrap:wrap; gap:6px 12px; min-width:0; }
+.vertical-card-actions { margin-top:auto; padding-top:14px; }
+.vertical-member-manage-row { gap:12px; }
+.vertical-add-member { margin-top:18px; padding:16px; }
+@media(max-width:699px) {
+  .vertical-roster-row { grid-template-columns:82px minmax(0,1fr); }
+  .vertical-card-actions { margin-left:0 !important; }
+}

@@ -2,13 +2,18 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, download } from "../api";
 import { Err, Field } from "../ui";
+import { Navigate } from "react-router-dom";
+import { useMe } from "../me";
 
 type ExportCard = { title: string; description: string; endpoint: string; filename: string; formats?: ("xlsx"|"csv")[] };
 
 export default function Exports() {
+  const me = useMe();
   const [event, setEvent] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState("");
+  if (!me) return null;
+  if (!["CORE", "DEPUTY_CORE"].includes(me.role)) return <Navigate to="/" replace />;
   const evs = useQuery({ queryKey: ["events"], queryFn: () => api<any[]>("/events?limit=200") });
 
   const groups: { heading: string; description: string; cards: ExportCard[] }[] = [

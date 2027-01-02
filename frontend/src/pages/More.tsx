@@ -67,7 +67,7 @@ export default function More() {
             <Icon n="chevronRight" s={16} className="row-card-chevron" />
           </Link>
         )}
-        {MANAGERS.includes(me?.role) && (
+        {["CORE", "DEPUTY_CORE"].includes(me?.role) && (
           <Link to="/exports">
             <Icon n="duty" s={18} />
             <span style={{ flex: 1 }}>Exports</span>
@@ -81,7 +81,7 @@ export default function More() {
             <Icon n="chevronRight" s={16} className="row-card-chevron" />
           </Link>
         )}
-        {me?.role === "CORE" && (
+        {["CORE", "DEPUTY_CORE"].includes(me?.role) && (
           <Link to="/import">
             <Icon n="plus" s={18} />
             <span style={{ flex: 1 }}>Import workbook</span>

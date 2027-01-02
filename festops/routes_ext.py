@@ -200,7 +200,10 @@ class EventAssignmentIn(BaseModel):
 
 @api_ext.get("/verticals")
 def list_verticals(db=Depends(get_db), u=Depends(current_user)):
-    return [row(v) for v in db.query(Vertical).order_by(Vertical.name).all()]
+    verticals = db.query(Vertical).order_by(Vertical.name).all()
+    lead_ids = {v.lead_user_id for v in verticals if v.lead_user_id}
+    lead_names = {x.id: x.name for x in db.query(User.id, User.name).filter(User.id.in_(lead_ids)).all()} if lead_ids else {}
+    return [{**row(v), "lead_user_name": lead_names.get(v.lead_user_id)} for v in verticals]
 
 
 @api_ext.post("/verticals", status_code=201)

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { api, download, sendFile } from "../api";
 import { Err } from "../ui";
+import { Navigate } from "react-router-dom";
+import { useMe } from "../me";
 
 type ImportType = "roster" | "issues";
 
@@ -80,6 +82,9 @@ function ImportPanel({ type, title, description, template, templateLabel, accept
 }
 
 export default function Import() {
+  const me = useMe();
+  if (!me) return null;
+  if (!["CORE", "DEPUTY_CORE"].includes(me.role)) return <Navigate to="/" replace />;
   return <>
     <div className="cal-title-section">
       <h1>Import data</h1>

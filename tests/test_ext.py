@@ -73,11 +73,12 @@ def H(k):
 
 # ---------------- Verticals ----------------
 
-def test_vertical_create_requires_core_or_deputy(env):
+def test_vertical_create_is_core_only(env):
     body = {"name": "Outdoor Sports"}
     assert c.post("/api/v1/verticals", json=body, headers=H("co")).status_code == 403
     assert c.post("/api/v1/verticals", json=body, headers=H("v1")).status_code == 403
-    r = c.post("/api/v1/verticals", json=body, headers=H("dep"))
+    assert c.post("/api/v1/verticals", json=body, headers=H("dep")).status_code == 403
+    r = c.post("/api/v1/verticals", json=body, headers=H("core"))
     assert r.status_code == 201
     assert r.json()["name"] == "Outdoor Sports"
 
