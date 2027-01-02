@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { Err, Empty, fmtDT, Icon } from "../ui";
@@ -24,52 +24,27 @@ export default function Notifications() {
   });
   const [category,setCategory] = useState("ALL");
   const [pushBusy,setPushBusy] = useState(false);
-  const [pushEnabled,setPushEnabled] = useState(false);
-  const [pushChecked,setPushChecked] = useState(false);
   const [pushMessage,setPushMessage] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    async function checkPushState() {
-      try {
-        if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-        const registration = await navigator.serviceWorker.ready;
-        const subscription = await registration.pushManager.getSubscription();
-        if (active) setPushEnabled(!!subscription && Notification.permission === "granted");
-      } catch {
-        if (active) setPushEnabled(false);
-      } finally {
-        if (active) setPushChecked(true);
-      }
-    }
-    void checkPushState();
-    return () => { active = false; };
-  }, []);
   const [priority,setPriority] = useState("ALL");
   const unread = notes.data?.filter(n => !n.read_at).length || 0;
-  const filtered = (notes.data||[]).filter(n=>(category==="ALL"||categoryOf(n)===category)&&(priority==="ALL"||(n.priority||"NORMAL")===priority));
+  // Collapse exact duplicate records returned by the API without hiding distinct updates.
+  const uniqueNotes = Array.from(new Map((notes.data||[]).map(n => [
+    `${n.title.trim().toLowerCase()}|${(n.body||"").trim().toLowerCase()}|${n.created_at}|${categoryOf(n)}|${n.priority||"NORMAL"}`,
+    n,
+  ])).values());
+  const filtered = uniqueNotes.filter(n=>(category==="ALL"||categoryOf(n)===category)&&(priority==="ALL"||(n.priority||"NORMAL")===priority));
   const categories=["ALL","TASK","INVENTORY","ISSUE","DISPATCH","EVENT","DUTY","ANNOUNCEMENT","GENERAL"];
-  async function togglePush() {
+  async function enablePush() {
     setPushBusy(true); setPushMessage("");
     try {
       if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) throw new Error("This browser does not support web push notifications.");
-      const registration = await navigator.serviceWorker.ready;
-      const existing = await registration.pushManager.getSubscription();
-      if (existing) {
-        await api("/push/subscribe", "DELETE", existing.toJSON());
-        const removed = await existing.unsubscribe();
-        if (!removed) throw new Error("The browser could not turn off push notifications. Please try again.");
-        setPushEnabled(false);
-        setPushMessage("Push notifications are turned off for this device.");
-        return;
-      }
       const permission = await Notification.requestPermission();
       if (permission !== "granted") throw new Error("Notification permission was not granted. You can enable it in your browser settings.");
       const config:any = await api("/push/public-key");
       if (!config.configured || !config.public_key) throw new Error(`The deployed backend cannot see these VAPID variables: ${(config.missing||["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_CLAIMS_EMAIL"]).join(", ")}. Check Vercel → Project Settings → Environment Variables, select Production, then redeploy the latest deployment. Backend environment: ${config.environment||"unknown"}.`);
+      const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:vapidBytes(config.public_key)});
       await api("/push/subscribe","POST",subscription.toJSON());
-      setPushEnabled(true);
       setPushMessage("This device is now registered for Sports OMS push notifications.");
     } catch (e:any) { setPushMessage(e?.message || "Could not enable notifications."); }
     finally { setPushBusy(false); }
@@ -80,17 +55,19 @@ export default function Notifications() {
       {unread > 0 && <button className="btn" disabled={all.isPending} onClick={() => all.mutate()}>{all.isPending ? "Updating…" : "Mark all as read"}</button>}
     </header>
     <section className="panel" style={{padding:16,marginBottom:18}}>
-      <div className="row-between" style={{gap:12,flexWrap:"wrap"}}><div><b>Mobile and desktop notifications</b><p className="mu small" style={{margin:"4px 0 0"}}>Allow Sports OMS to notify this device even when the app is not open.</p></div><button className="btn" disabled={pushBusy || !pushChecked} onClick={togglePush}>{pushBusy ? (pushEnabled ? "Turning off…" : "Setting up…") : pushEnabled ? "Turn off push notifications" : "Enable push notifications"}</button></div>
+      <div className="row-between" style={{gap:12,flexWrap:"wrap"}}><div><b>Mobile and desktop notifications</b><p className="mu small" style={{margin:"4px 0 0"}}>Allow Sports OMS to notify this device even when the app is not open.</p></div><button className="btn" disabled={pushBusy} onClick={enablePush}>{pushBusy?"Setting up…":"Enable push notifications"}</button></div>
       {pushMessage && <p className="mu small">{pushMessage}</p>}
     </section>
     <div className="section-head"><div><h2>Recent notifications</h2><p className="mu small">{unread} unread · refreshes automatically</p></div></div>
     <div className="btns" style={{flexWrap:"wrap",marginBottom:12}}>{categories.map(c=><button key={c} className={category===c?"btn":"ghost"} onClick={()=>setCategory(c)}>{c==="ALL"?"All":c}</button>)}<select value={priority} onChange={e=>setPriority(e.target.value)}><option value="ALL">All priorities</option><option value="CRITICAL">Critical</option><option value="HIGH">High</option><option value="NORMAL">Normal</option><option value="LOW">Low</option></select></div>
     {notes.isLoading ? <div className="panel">Loading notifications…</div> : notes.isError ? <Err e={notes.error}/> : !filtered.length ? <Empty t="No notifications match these filters." icon="check"/> :
-      <div className="stack">{filtered.map(n => <article className="panel" key={n.id} style={{ padding: 16, opacity: n.read_at ? .78 : 1, borderLeft: n.read_at ? undefined : "3px solid var(--accent, #2674ce)" }}>
-        <div className="row-between" style={{ alignItems: "flex-start", gap: 12 }}>
-          <div style={{ minWidth: 0, flex: 1 }}><div className="row" style={{ gap: 8, alignItems: "center" }}><b>{n.title}</b><span className="badge">{categoryOf(n)}</span><span className="badge">{n.priority||"NORMAL"}</span>{!n.read_at && <span className="badge">NEW</span>}</div>{n.body && <p className="mu" style={{ margin: "6px 0" }}>{n.body}</p>}<small className="mu">{fmtDT(n.created_at)}</small></div>
-          {!n.read_at && <button className="ghost" disabled={mark.isPending} onClick={() => mark.mutate(n.id)}><Icon n="check" s={16}/> Mark read</button>}
+      <div className="notification-list">{filtered.map(n => <article className={`notification-card${n.read_at ? " is-read" : " is-unread"}`} key={n.id}>
+        <div className="notification-main">
+          <div className="notification-heading"><h3>{n.title}</h3><div className="notification-tags"><span className="notification-tag tag-category">{categoryOf(n)}</span><span className={`notification-tag tag-priority priority-${(n.priority||"NORMAL").toLowerCase()}`}>{n.priority||"NORMAL"}</span>{!n.read_at && <span className="notification-tag tag-new">Unread</span>}</div></div>
+          {n.body && <p className="notification-body">{n.body}</p>}
+          <time className="notification-time" dateTime={n.created_at}>{fmtDT(n.created_at)}</time>
         </div>
+        {!n.read_at && <button className="notification-read-btn" disabled={mark.isPending} onClick={() => mark.mutate(n.id)}>Mark as read</button>}
       </article>)}</div>}
     <Err e={mark.error || all.error}/>
   </main>;

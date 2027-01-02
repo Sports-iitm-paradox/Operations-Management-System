@@ -41,15 +41,9 @@ export const toIso = (local: string) => new Date(local).toISOString();
 
 /* Stylized Sports "S" Mark */
 export const BrandLogo = ({ size = 26 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <path
-      d="M23 6H12C8.686 6 6 8.686 6 12C6 14.8 7.9 17.2 10.6 17.8L19.4 19.8C21.8 20.3 23.5 22.4 23.5 24.8C23.5 27.6 21.2 29.8 18.5 29.8H7"
-      stroke="currentColor"
-      strokeWidth="3.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <path d="M15 12H26" stroke="#b64e2b" strokeWidth="3.2" strokeLinecap="round" />
+  <svg width={size} height={size} viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" style={{display:"block",flex:"0 0 auto"}}>
+    <path d="M29.5 9.5H15.2C11.78 9.5 9 12.28 9 15.7s2.78 6.2 6.2 6.2h9.6c3.42 0 6.2 2.78 6.2 6.2s-2.78 6.2-6.2 6.2H10.5" stroke="currentColor" strokeWidth="3.8" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M21.5 15.7H31" stroke="#D18A55" strokeWidth="3.4" strokeLinecap="round" />
   </svg>
 );
 

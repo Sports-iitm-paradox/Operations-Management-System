@@ -173,19 +173,19 @@ function GroundQuickActions(){
   return <div className="ground-actions">
     {open&&<div className="ground-action-menu" role="menu" aria-label="Ground operations shortcuts">
       <div className="ground-action-heading"><b>Quick actions</b><small>Common tasks, right here</small></div>
-      <button role="menuitem" className="ground-mode-toggle" onClick={()=>setGroundMode(v=>!v)}><span className="ground-action-icon">☀</span><span><b>{groundMode?"Turn off Ground Mode":"Turn on Ground Mode"}</b><small>{groundMode?"Back to the regular layout":"Bigger buttons and clearer screen"}</small></span></button>
-      <button role="menuitem" className="ground-action-urgent" onClick={()=>go("/issues?capture=1")}><span className="ground-action-icon">!</span><span><b>Report a problem</b><small>Tell us what needs attention</small></span></button>
-      <button role="menuitem" onClick={()=>go("/staffing")}><span className="ground-action-icon">✓</span><span><b>Staff on duty</b><small>See who is present and where help is needed</small></span></button>
-      <button role="menuitem" onClick={()=>go("/duties")}><span className="ground-action-icon">◷</span><span><b>Who is assigned?</b><small>See duties and check-ins</small></span></button>
-      <button role="menuitem" onClick={()=>go("/")}><span className="ground-action-icon">▦</span><span><b>Command Center</b><small>See the department-wide operational picture</small></span></button>
-      <button role="menuitem" onClick={()=>go("/dispatch")}><span className="ground-action-icon">⌖</span><span><b>Venue Operations</b><small>Manage venue requests, dispatch and resolutions</small></span></button>
-      <button role="menuitem" onClick={()=>go("/calendar")}><span className="ground-action-icon">▣</span><span><b>Today's schedule</b><small>Check what is happening and when</small></span></button>
-      {(me?.role==="CORE"||me?.role==="DEPUTY_CORE")&&<button role="menuitem" onClick={()=>go("/announcements")}><span className="ground-action-icon">!</span><span><b>Announcements</b><small>Notify the department or selected members</small></span></button>}
-      <button role="menuitem" onClick={()=>go("/events")}><span className="ground-action-icon">◇</span><span><b>Events</b><small>Open events and event workspaces</small></span></button>
-      <button role="menuitem" onClick={()=>go("/documents")}><span className="ground-action-icon">▤</span><span><b>Document library</b><small>Open proposals, rulebooks and event files</small></span></button>
-      <button role="menuitem" onClick={()=>go("/inventory")}><span className="ground-action-icon">▤</span><span><b>Manage inventory</b><small>View stock, items and inventory activity</small></span></button>
+      <button role="menuitem" className="ground-mode-toggle" onClick={()=>setGroundMode(v=>!v)}><span><b>{groundMode?"Turn off Ground Mode":"Turn on Ground Mode"}</b><small>{groundMode?"Back to the regular layout":"Bigger buttons and clearer screen"}</small></span></button>
+      <button role="menuitem" className="ground-action-urgent" onClick={()=>go("/issues?capture=1")}><span><b>Report a problem</b><small>Tell us what needs attention</small></span></button>
+      <button role="menuitem" onClick={()=>go("/staffing")}><span><b>Staff on duty</b><small>See who is present and where help is needed</small></span></button>
+      <button role="menuitem" onClick={()=>go("/duties")}><span><b>Who is assigned?</b><small>See duties and check-ins</small></span></button>
+      <button role="menuitem" onClick={()=>go("/")}><span><b>Command Center</b><small>See the department-wide operational picture</small></span></button>
+      <button role="menuitem" onClick={()=>go("/dispatch")}><span><b>Venue Operations</b><small>Manage venue requests, dispatch and resolutions</small></span></button>
+      <button role="menuitem" onClick={()=>go("/calendar")}><span><b>Today's schedule</b><small>Check what is happening and when</small></span></button>
+      {(me?.role==="CORE"||me?.role==="DEPUTY_CORE")&&<button role="menuitem" onClick={()=>go("/announcements")}><span><b>Announcements</b><small>Notify the department or selected members</small></span></button>}
+      <button role="menuitem" onClick={()=>go("/events")}><span><b>Events</b><small>Open events and event workspaces</small></span></button>
+      <button role="menuitem" onClick={()=>go("/documents")}><span><b>Document library</b><small>Open proposals, rulebooks and event files</small></span></button>
+      <button role="menuitem" onClick={()=>go("/inventory")}><span><b>Manage inventory</b><small>View stock, items and inventory activity</small></span></button>
     </div>}
-    <button className="ground-actions-trigger" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><span>{open?"×":"＋"}</span>{open?"Close quick actions":"Quick actions"}</button>
+    <button className="ground-actions-trigger" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Close quick actions":"Quick actions"}</button>
   </div>
 }
 
