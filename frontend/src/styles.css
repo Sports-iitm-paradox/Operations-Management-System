@@ -3105,7 +3105,7 @@ td,th { border-color:#e7ebf0!important; }
 .ground-action-menu>button.ground-action-urgent { background:#fff; }
 .ground-action-menu>button.ground-action-urgent:hover { background:#f7f1f0; }
 .login { max-width:420px; border-radius:12px!important; }
-.login-brand-logo { background:transparent; }
+.login-brand-logo { background:#172b42 !important; color:#ffffff !important; border:1px solid rgba(255,255,255,.08); }
 @media (min-width:900px) {
   .desktop-sidebar { flex-basis:248px; width:248px; }
   .shell > .app-column > main { padding:28px 38px 56px; }
