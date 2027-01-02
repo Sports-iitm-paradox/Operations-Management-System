@@ -69,6 +69,11 @@ export default function Duties() {
         </p>
       )}
 
+      <div className="panel" style={{padding:"10px 12px",marginTop:10,background:"var(--bg-subtle, var(--bg))"}}>
+        <p className="small" style={{margin:"0 0 5px"}}><b>Check-in window:</b> {fmtDT(new Date(new Date(d.starts_at).getTime()-60*60*1000).toISOString())} to {fmtDT(d.ends_at)}. Check-in opens 60 minutes before the scheduled start and closes when the duty ends.</p>
+        <p className="small" style={{margin:0}}><b>Check-out:</b> Available after you have checked in. Please check out when your duty is complete (scheduled end: {fmtDT(d.ends_at)}).</p>
+      </div>
+
       <div className="btns" style={{ marginTop: 12 }}>
         {d.status === "ASSIGNED" && (
           <button
