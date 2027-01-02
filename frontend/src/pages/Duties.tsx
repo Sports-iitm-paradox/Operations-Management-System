@@ -115,8 +115,8 @@ export default function Duties() {
   return (
     <>
       <div className="cal-title-section">
-        <h1>My duties</h1>
-        <div className="cal-title-sub">Track and complete your event duties</div>
+        <h1>Duties</h1>
+        <div className="cal-title-sub">View your assignments, acknowledge duties and manage check-ins</div>
       </div>
 
       <div
