@@ -3471,3 +3471,43 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
  .cc-pending-person { grid-template-columns:1fr; gap:8px; padding:12px 2px; }
  .cc-pending-assignments { gap:6px; }
 }
+
+
+/* Final acknowledgement heading: concise, left-aligned and balanced on desktop. */
+.cc-pending-heading {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  margin:0 0 12px;
+  padding:0;
+}
+.cc-pending-heading h3 {
+  margin:0;
+  color:#26384d;
+  font-size:15px;
+  line-height:1.35;
+  font-weight:700;
+  letter-spacing:-.01em;
+}
+.cc-pending-heading>strong {
+  flex:0 0 auto;
+  padding:6px 10px;
+  border:1px solid #e8edf3;
+  border-radius:7px;
+  background:#f7f9fb;
+  color:#53677c;
+  font-size:11px;
+  line-height:1.3;
+  font-weight:650;
+  font-variant-numeric:tabular-nums;
+}
+.cc-pending-person {
+  grid-template-columns:minmax(170px,.72fr) minmax(0,2fr);
+}
+@media(max-width:699px) {
+  .cc-pending-heading { align-items:center; flex-direction:row; gap:10px; }
+  .cc-pending-heading h3 { font-size:14px; }
+  .cc-pending-heading>strong { white-space:nowrap; }
+  .cc-pending-person { grid-template-columns:1fr; gap:8px; }
+}
