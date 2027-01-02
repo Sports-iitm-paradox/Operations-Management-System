@@ -3,7 +3,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/t.db"; os.environ[
 import pytest
 from fastapi.testclient import TestClient
 from festops.main import app
-from festops.models import Audit, Base, Event, EventScope, EventSession, Issue, SessionLocal, User, engine, now
+from festops.models import Audit, Base, Duty, Event, EventScope, EventSession, Issue, SessionLocal, User, engine, now
 from festops.security import hash_pw
 
 PW = "correct-horse-battery"
@@ -108,6 +108,12 @@ def test_reassign_keeps_history_and_calendar(env):
     d = c.get("/api/v1/duties", params={"session_id": env["s1"]}, headers=H("core")).json()[0]
     new = c.post("/api/v1/users", json={"email": "cover@t.invalid", "name": "Cover", "role": "VOLUNTEER", "password": PW + "x"}, headers=H("core")).json()["id"]
     r = c.post(f"/api/v1/duties/{d['id']}/reassign", json={"user_id": new, "reason": "Illness"}, headers=H("core")); assert r.status_code == 201 or r.status_code == 200
+    new_duty_id = r.json()["id"]
+    roster = c.get("/api/v1/duties", params={"session_id": env["s1"]}, headers=H("core")).json()
+    old_row = next(row for row in roster if row["id"] == d["id"])
+    new_row = next(row for row in roster if row["id"] == new_duty_id)
+    assert old_row["replacement_duty_id"] == new_duty_id
+    assert new_row["replaces_duty_id"] == d["id"]
     assert c.post(f"/api/v1/duties/{d['id']}/reassign", json={"user_id": new, "reason": "again"}, headers=H("core")).status_code == 409  # old duty is now cancelled
     assert c.post(f"/api/v1/duties/{d['id']}/cancel", json={"reason": "x"}, headers=H("core")).status_code == 422  # reason too short
     start = (now() - dt.timedelta(days=1)).isoformat(); end = (now() + dt.timedelta(days=1)).isoformat()
@@ -264,3 +270,63 @@ def test_super_coordinator_can_manage_schedule_only_in_scoped_event(env):
     assigned = c.post("/api/v1/duties", json={"session_id": env["s1"], "user_id": person.json()["id"], "kind": "BACKUP"}, headers=sup)
     assert assigned.status_code == 201
     assert c.post("/api/v1/duties", json={"session_id": env["s2"], "user_id": person.json()["id"], "kind": "BACKUP"}, headers=sup).status_code == 404
+
+
+def test_super_coordinator_can_create_session_only_in_scoped_event(env):
+    sup = H("sup")
+    start = now().replace(microsecond=0) + dt.timedelta(days=3)
+    payload = {"stage": "Super Coordinator session", "starts_at": start.isoformat(),
+               "ends_at": (start + dt.timedelta(hours=1)).isoformat(), "venue": "Court 1"}
+    created = c.post(f"/api/v1/events/{env['e1']}/sessions", json=payload, headers=sup)
+    assert created.status_code == 201
+    assert created.json()["stage"] == payload["stage"]
+    assert c.post(f"/api/v1/events/{env['e2']}/sessions", json=payload, headers=sup).status_code == 404
+    assert c.post(f"/api/v1/events/{env['e1']}/sessions", json=payload, headers=H("v1")).status_code == 403
+
+
+def test_session_edit_preserves_started_and_historical_duty_times(env):
+    db = SessionLocal()
+    start = now().replace(microsecond=0) + dt.timedelta(days=5)
+    session = EventSession(event_id=env["e1"], stage="History protection", starts_at=start,
+                           ends_at=start + dt.timedelta(hours=1), venue="Old venue")
+    db.add(session); db.flush()
+    records = {}
+    for key, status in (("completed", "COMPLETED"), ("cancelled", "CANCELLED"),
+                        ("checked", "CHECKED_IN"), ("assigned", "ASSIGNED")):
+        user = db.query(User).filter_by(id=env["v1"] if key in ("completed", "cancelled") else env["v2"]).first()
+        duty = Duty(session_id=session.id, user_id=user.id, kind="POC" if key in ("completed", "assigned") else "BACKUP",
+                    status=status, starts_at=start, ends_at=start + dt.timedelta(hours=1), assigned_by=env["core"])
+        db.add(duty); db.flush(); records[key] = duty.id
+    db.commit(); db.close()
+    new_start = start + dt.timedelta(hours=2)
+    response = c.patch(f"/api/v1/sessions/{session.id}", json={
+        "starts_at": new_start.isoformat(), "ends_at": (new_start + dt.timedelta(hours=1)).isoformat(),
+        "venue": "New venue"
+    }, headers=H("core"))
+    assert response.status_code == 200
+    db = SessionLocal()
+    for key, duty_id in records.items():
+        duty = db.get(Duty, duty_id)
+        if key == "assigned":
+            assert duty.starts_at.replace(tzinfo=dt.timezone.utc) == new_start
+        else:
+            assert duty.starts_at.replace(tzinfo=dt.timezone.utc) == start
+    db.close()
+
+
+def test_duty_edit_cannot_change_shared_session_venue(env):
+    start = now().replace(microsecond=0) + dt.timedelta(days=8)
+    session_response = c.post(f"/api/v1/events/{env['e1']}/sessions", json={
+        "stage": "Venue ownership test", "starts_at": start.isoformat(),
+        "ends_at": (start + dt.timedelta(hours=1)).isoformat(), "venue": "Shared venue"
+    }, headers=H("core"))
+    assert session_response.status_code == 201
+    session_id = session_response.json()["id"]
+    created = c.post("/api/v1/duties", json={"session_id": session_id, "user_id": env["v2"], "kind": "COORDINATOR"}, headers=H("sup"))
+    assert created.status_code == 201
+    response = c.patch(f"/api/v1/duties/{created.json()['id']}", json={
+        "starts_at": created.json()["starts_at"], "ends_at": created.json()["ends_at"],
+        "venue": "Should not overwrite shared venue", "reason": "Correct assignment"
+    }, headers=H("sup"))
+    assert response.status_code == 200
+    db = SessionLocal(); assert db.get(EventSession, session_id).venue == "Shared venue"; db.close()

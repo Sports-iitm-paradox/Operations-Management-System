@@ -165,8 +165,9 @@ def event_transition(eid: str, b: TransIn, db=Depends(get_db), u=Depends(require
 def sessions(eid: str, db=Depends(get_db), u=Depends(current_user)):
     check_event(db, u, eid); return [sv.row(s) for s in db.query(EventSession).filter_by(event_id=eid).order_by(EventSession.starts_at)]
 @api.post("/events/{eid}/sessions", status_code=201)
-def create_session(eid: str, b: SessionIn, db=Depends(get_db), u=Depends(require("event.write"))):
+def create_session(eid: str, b: SessionIn, db=Depends(get_db), u=Depends(require("session.edit"))):
     get_or_404(db, Event, eid)
+    check_event(db, u, eid)
     if utc(b.ends_at) <= utc(b.starts_at): raise HTTPException(422, "ends_at must be after starts_at")
     s = EventSession(event_id=eid, stage=b.stage, starts_at=utc(b.starts_at), ends_at=utc(b.ends_at), venue=(b.venue or "").strip() or None); db.add(s); db.flush()
     sv.audit(db, u, "session.create", "session", s.id, None, {"stage": b.stage}); commit(db); return sv.row(s)
@@ -196,9 +197,21 @@ def duties(session_id: str | None = None, event_id: str | None = None, user_id: 
     if session_id: q = q.filter(Duty.session_id == session_id)
     if user_id: q = q.filter(Duty.user_id == user_id)
     rows = page(q, limit, offset)
+    # Reassignment is represented by the append-only audit record, so no schema
+    # migration is needed and the old/new assignment relationship remains traceable.
+    reassignments = db.query(Audit).filter_by(action="duty.reassign", entity="duty").all()
+    replacement_by_old = {}
+    old_by_new = {}
+    for record in reassignments:
+        old_id = (record.before or {}).get("old_duty")
+        if old_id and record.entity_id:
+            replacement_by_old[old_id] = record.entity_id
+            old_by_new[record.entity_id] = old_id
     return [{**sv.duty_view(d), "event_id": session.event_id, "stage": session.stage,
              "event_name": event.name, "event_code": event.code, "venue": session.venue,
-             "user_name": person.name}
+             "user_name": person.name,
+             "replacement_duty_id": replacement_by_old.get(d.id),
+             "replaces_duty_id": old_by_new.get(d.id)}
             for d, session, event, person in rows]
 @api.post("/duties", status_code=201)
 def assign(b: DutyIn, db=Depends(get_db), u=Depends(require("duty.assign"))):
@@ -637,7 +650,6 @@ class DutyPatch(BaseModel):
     kind: Literal["POC", "BACKUP", "COORDINATOR"] | None = None
     starts_at: dt.datetime | None = None
     ends_at: dt.datetime | None = None
-    venue: str | None = Field(default=None, max_length=200)
     reason: str = Field(min_length=3)
 
 @api.patch("/duties/{did}")
@@ -652,15 +664,12 @@ def patch_duty(did: str, b: DutyPatch, db=Depends(get_db), u=Depends(require("du
     if end <= start: raise HTTPException(422, "Duty end must be after start")
     clashes = sv.conflicts(db, user_id, start, end, exclude=d.id)
     if clashes: raise HTTPException(409, {"message":"Scheduling conflict", "conflicts":[sv.row(c) for c in clashes]})
-    before = {"user_id":d.user_id,"kind":d.kind,"starts_at":str(d.starts_at),"ends_at":str(d.ends_at),"venue":session.venue}
+    before = {"user_id":d.user_id,"kind":d.kind,"starts_at":str(d.starts_at),"ends_at":str(d.ends_at)}
     d.user_id=user_id; d.kind=data.get("kind",d.kind); d.starts_at=start; d.ends_at=end
-    if "venue" in data: session.venue = (data["venue"] or "").strip() or None
-    sv.audit(db,u,"duty.update","duty",d.id,before,{"user_id":d.user_id,"kind":d.kind,"starts_at":str(start),"ends_at":str(end),"venue":session.venue},reason)
+    sv.audit(db,u,"duty.update","duty",d.id,before,{"user_id":d.user_id,"kind":d.kind,"starts_at":str(start),"ends_at":str(end)},reason)
     if before["user_id"] != d.user_id:
         create_user_notification(db, before["user_id"], "Duty reassigned", reason, "DUTY", "HIGH", "/duties")
         create_user_notification(db, d.user_id, "New duty assigned", f"{d.kind}" + (f" · Venue: {session.venue}" if session.venue else ""), "DUTY", "HIGH", "/duties")
-    elif before["venue"] != session.venue:
-        create_user_notification(db, d.user_id, "Duty venue updated", f"The venue is now {session.venue or 'not specified'}.", "DUTY", "HIGH", "/duties")
     commit(db); return sv.duty_view(d)
 
 @api.delete("/duties/{did}")
@@ -680,8 +689,12 @@ def patch_session(sid: str, b: SessionPatch, db=Depends(get_db), u=Depends(requi
     sv.audit(db, u, "session.update", "session", s.id, {k: str(getattr(s, k)) for k in d}, {k: str(v) for k, v in d.items()})
     old_venue = s.venue
     for k, v in d.items(): setattr(s, k, v)
-    active_duties = db.query(Duty).filter_by(session_id=s.id).filter(Duty.status != "CANCELLED").all()
-    for duty in active_duties:  # keep duty times aligned with the session
+    # Only assignments that have not started are synchronized. Attendance and
+    # completed/cancelled history must remain immutable when a session is edited.
+    active_duties = db.query(Duty).filter(
+        Duty.session_id == s.id, Duty.status.in_(("ASSIGNED", "ACKNOWLEDGED"))
+    ).all()
+    for duty in active_duties:
         duty.starts_at, duty.ends_at = s.starts_at, s.ends_at
     if s.venue != old_venue:
         for duty in active_duties:

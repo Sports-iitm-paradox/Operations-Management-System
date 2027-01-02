@@ -64,7 +64,7 @@ test("authenticated deep links survive a hard reload", async ({ page }) => {
   await expect(page).toHaveURL(/\/calendar$/);
   await page.reload();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
-  await expect(page).toHaveURL(/\\/calendar$/);
+  await expect(page).toHaveURL(/\/calendar$/);
 });
 
 test("responsive shell has exactly one primary navigation per viewport", async ({ page }) => {
