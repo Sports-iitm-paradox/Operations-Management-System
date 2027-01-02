@@ -192,6 +192,13 @@ export const Icon = ({
           <path d="M18 6L6 18M6 6l12 12" />
         </svg>
       );
+    case "upload":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M12 16V3m-5 5 5-5 5 5" />
+          <path d="M4 15v4a2 2 0 002 2h12a2 2 0 002-2v-4" />
+        </svg>
+      );
     case "file":
       return (
         <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
