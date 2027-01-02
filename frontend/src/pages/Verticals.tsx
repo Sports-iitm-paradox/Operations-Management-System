@@ -71,17 +71,32 @@ export default function Verticals() {
         const deputyLeads = rows.filter((m: any) => m.responsibility === "DEPUTY_LEAD");
         const teamMembers = rows.filter((m: any) => m.responsibility !== "LEAD" && m.responsibility !== "DEPUTY_LEAD");
         return <article className="vertical-card vertical-card-premium" key={v.id}>
-          <div className="vertical-card-heading"><div className="vertical-symbol">{v.name.slice(0, 1).toUpperCase()}</div><div className="vertical-card-title"><h3>{v.name}</h3><span>{rows.length} {rows.length === 1 ? "member" : "members"}</span></div></div>
-          <p className="vertical-description">{v.description || "No scope description added."}</p>
-          <div className="vertical-roster">
-            <div className="vertical-roster-row"><span className="vertical-role-label">Lead</span><strong>{lead?.user_name || v.lead_user_name || users.data?.find((u: any) => u.id === lead?.user_id)?.name || "Not assigned"}</strong></div>
-            <div className="vertical-roster-row"><span className="vertical-role-label">Deputy lead</span><div className="vertical-name-list">{deputyLeads.length ? deputyLeads.map((m: any) => <strong key={m.id}>{m.user_name || users.data?.find((u: any) => u.id === m.user_id)?.name || "Member"}</strong>) : <span className="mu">Not assigned</span>}</div></div>
-            <div className="vertical-roster-row vertical-members-row"><span className="vertical-role-label">Members</span><div className="vertical-name-list">{teamMembers.length ? teamMembers.map((m: any) => <strong key={m.id}>{m.user_name || users.data?.find((u: any) => u.id === m.user_id)?.name || "Member"}</strong>) : <span className="mu">No additional members</span>}</div></div>
+          <div className="vertical-card-heading">
+            <div className="vertical-symbol" aria-hidden="true">{v.name.slice(0, 1).toUpperCase()}</div>
+            <div className="vertical-card-title">
+              <h3>{v.name}</h3>
+              <span>{rows.length} {rows.length === 1 ? "member" : "members"}</span>
+            </div>
           </div>
-          <div className="row-actions vertical-card-actions">
+          {v.description && <p className="vertical-description">{v.description}</p>}
+          <div className="vertical-leadership">
+            <div className="vertical-person-row">
+              <span className="vertical-person-role">Lead</span>
+              <strong>{lead?.user_name || v.lead_user_name || users.data?.find((u: any) => u.id === lead?.user_id)?.name || "Not assigned"}</strong>
+            </div>
+            <div className="vertical-person-row">
+              <span className="vertical-person-role">Deputy lead</span>
+              <div className="vertical-people-values">{deputyLeads.length ? deputyLeads.map((m: any) => <strong key={m.id}>{m.user_name || users.data?.find((u: any) => u.id === m.user_id)?.name || "Member"}</strong>) : <span className="mu">Not assigned</span>}</div>
+            </div>
+          </div>
+          <div className="vertical-team-section">
+            <div className="vertical-team-heading"><strong>Team members</strong><span>{teamMembers.length}</span></div>
+            {teamMembers.length ? <div className="vertical-member-chips">{teamMembers.map((m: any) => <span className="vertical-member-chip" key={m.id}>{m.user_name || users.data?.find((u: any) => u.id === m.user_id)?.name || "Member"}</span>)}</div> : <p className="vertical-empty-members">No additional members assigned.</p>}
+          </div>
+          {(canManageMembers || isCore) && <div className="row-actions vertical-card-actions">
             {canManageMembers && <button className="btn-quiet" onClick={() => { setManage(v); setMember({ user_id: "", responsibility: "MEMBER" }); }}>Manage members</button>}
             {isCore && <><button className="btn-quiet" onClick={() => edit(v)}>Edit</button><button className="btn-quiet danger" onClick={() => { if (confirm(`Delete vertical ${v.name}?`)) del.mutate(v.id); }}>Delete</button></>}
-          </div>
+          </div>}
         </article>;
       })}
     </div>

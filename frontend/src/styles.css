@@ -3532,3 +3532,29 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .vertical-roster-row { grid-template-columns:82px minmax(0,1fr); }
   .vertical-card-actions { margin-left:0 !important; }
 }
+
+
+/* Corporate vertical directory: clear leadership hierarchy and compact team roster. */
+.vertical-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; align-items:stretch; }
+.vertical-card-premium { padding:22px; border-radius:14px; background:#fff; border:1px solid #e2e8f0; box-shadow:0 3px 12px rgba(20,42,68,.045); }
+.vertical-card-heading { gap:14px; min-height:54px; }
+.vertical-symbol { flex:0 0 46px; width:46px; height:46px; border-radius:11px; background:#edf4fb; color:#245b91; font-size:18px; }
+.vertical-card-title h3 { font-size:17px; line-height:1.35; font-weight:700; letter-spacing:-.025em; margin:0 0 4px; overflow-wrap:anywhere; }
+.vertical-card-title span { font-size:12px; color:#718096; }
+.vertical-description { color:#65758a !important; font-size:13px !important; line-height:1.55; margin:16px 0 18px !important; }
+.vertical-leadership { border-top:1px solid #e8edf3; border-bottom:1px solid #e8edf3; }
+.vertical-person-row { display:grid; grid-template-columns:104px minmax(0,1fr); gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid #edf1f5; }
+.vertical-person-row:last-child { border-bottom:0; }
+.vertical-person-role { display:inline-flex; width:max-content; max-width:100%; align-items:center; border-radius:6px; padding:4px 8px; background:#edf4fb; color:#315d87; font-size:11px; font-weight:750; }
+.vertical-person-row>strong,.vertical-people-values strong { color:#1c2c3e; font-size:13px; font-weight:650; overflow-wrap:anywhere; }
+.vertical-people-values { display:flex; flex-wrap:wrap; gap:6px 14px; min-width:0; }
+.vertical-team-section { padding-top:15px; }
+.vertical-team-heading { display:flex; align-items:center; gap:8px; margin-bottom:10px; color:#43546a; font-size:12px; }
+.vertical-team-heading span { display:inline-grid; place-items:center; min-width:22px; height:22px; padding:0 6px; border-radius:12px; background:#f0f4f8; color:#52677e; font-size:11px; font-weight:700; }
+.vertical-member-chips { display:flex; flex-wrap:wrap; gap:7px; }
+.vertical-member-chip { display:inline-flex; align-items:center; min-height:30px; padding:5px 10px; border:1px solid #e3e9f0; border-radius:7px; background:#fbfcfd; color:#34465b; font-size:11px; font-weight:600; line-height:1.3; }
+.vertical-empty-members { color:#8a97a6; font-size:12px; margin:0; }
+.vertical-card-actions { border-top:1px solid #edf1f5; padding-top:14px; margin-top:16px; }
+@media(min-width:1450px) { .vertical-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media(max-width:899px) { .vertical-grid { grid-template-columns:1fr; gap:12px; } .vertical-card-premium { padding:17px; } }
+@media(max-width:420px) { .vertical-person-row { grid-template-columns:88px minmax(0,1fr); gap:8px; } .vertical-member-chip { font-size:11px; } }

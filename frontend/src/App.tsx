@@ -162,7 +162,7 @@ const navGroups = [
   { label: "OPERATIONS", items: [{to:"/calendar",label:"Schedule",icon:"cal"},{to:"/duties",label:"Duties",icon:"users"},{to:"/staffing",label:"Staff on duty",icon:"users"},{to:"/issues",label:"Issues & requests",icon:"alert"},{to:"/dispatch",label:"Venue Operations",icon:"shield"},{to:"/verticals",label:"Verticals",icon:"users"}] },
   { label: "ADMINISTRATION", items: [{to:"/team",label:"People & access",icon:"user"},{to:"/documents",label:"Document library",icon:"file"},{to:"/exports",label:"Reports & exports",icon:"file"},{to:"/audit",label:"Activity log",icon:"shield"},{to:"/import",label:"Import data",icon:"upload"},{to:"/inventory",label:"Inventory",icon:"box"}] }
 ];
-function DesktopSidebar(){const me=useMe(); const isCoreTeam=["CORE","DEPUTY_CORE"].includes(me?.role||""); const groups=navGroups.map(g=>({...g,items:g.items.filter(it=>!(["/import","/exports"].includes(it.to))||isCoreTeam)})); if(isCoreTeam) groups[0].items.push({to:"/announcements",label:"Announcements",icon:"bell"}); return <aside className="desktop-sidebar"><div className="sidebar-brand"><span className="sidebar-mark"><BrandLogo size={28}/></span><div><b>Sports OMS</b><small>PARADOX · OPERATIONS</small></div></div>{groups.map(g=><div className="sidebar-group" key={g.label}><span className="sidebar-label">{g.label}</span>{g.items.map(it=><NavLink to={it.to} end={it.to==="/"} key={it.to}><Icon n={it.icon} s={18}/><span>{it.label}</span></NavLink>)}</div>)}<div className="sidebar-foot"><span className="live-dot"/> Operational workspace <small>Sports Department</small></div></aside>}
+function DesktopSidebar(){const me=useMe(); const isCoreTeam=["CORE","DEPUTY_CORE"].includes(me?.role||""); const groups=navGroups.map(g=>({...g,items:g.items.filter(it=>isCoreTeam || !["/import","/exports","/team","/audit"].includes(it.to))})); if(isCoreTeam) groups[0].items.push({to:"/announcements",label:"Announcements",icon:"bell"}); return <aside className="desktop-sidebar"><div className="sidebar-brand"><span className="sidebar-mark"><BrandLogo size={28}/></span><div><b>Sports OMS</b><small>PARADOX · OPERATIONS</small></div></div>{groups.map(g=><div className="sidebar-group" key={g.label}><span className="sidebar-label">{g.label}</span>{g.items.map(it=><NavLink to={it.to} end={it.to==="/"} key={it.to}><Icon n={it.icon} s={18}/><span>{it.label}</span></NavLink>)}</div>)}<div className="sidebar-foot"><span className="live-dot"/> Operational workspace <small>Sports Department</small></div></aside>}
 function GroundQuickActions(){
   const me=useMe();
   const [open,setOpen]=useState(false); const nav=useNavigate(); const loc=useLocation();
@@ -187,6 +187,12 @@ function GroundQuickActions(){
     </div>}
     <button className="ground-actions-trigger" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Close quick actions":"Quick actions"}</button>
   </div>
+}
+
+function CoreTeamOnly({ children }: { children: JSX.Element }) {
+  const me = useMe();
+  if (!me) return null;
+  return ["CORE", "DEPUTY_CORE"].includes(me.role) ? children : <Navigate to="/" replace />;
 }
 
 export default function App() {
@@ -221,7 +227,7 @@ export default function App() {
                     <Route path="issues" element={<Issues />} />
                     <Route path="dispatch" element={<Dispatch />} />
                     <Route path="more" element={<More />} />
-                    <Route path="team" element={<Team />} />
+                    <Route path="team" element={<CoreTeamOnly><Team /></CoreTeamOnly>} />
                     <Route path="events" element={<Events />} />
                     <Route path="events/:eventId/workspace" element={<EventWorkspace />} />
                     <Route path="documents" element={<Documents />} />
@@ -229,7 +235,7 @@ export default function App() {
                                         <Route path="readiness" element={<Readiness />} />
                     <Route path="verticals" element={<Verticals />} />
                     <Route path="exports" element={<Exports />} />
-                    <Route path="audit" element={<Audit />} />
+                    <Route path="audit" element={<CoreTeamOnly><Audit /></CoreTeamOnly>} />
                     <Route path="import" element={<Import />} />
                     <Route path="inventory" element={<Inventory />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
