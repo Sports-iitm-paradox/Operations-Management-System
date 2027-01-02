@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { Err, Empty, fmtDT, Icon } from "../ui";
@@ -24,22 +24,52 @@ export default function Notifications() {
   });
   const [category,setCategory] = useState("ALL");
   const [pushBusy,setPushBusy] = useState(false);
+  const [pushEnabled,setPushEnabled] = useState(false);
+  const [pushChecked,setPushChecked] = useState(false);
   const [pushMessage,setPushMessage] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    async function checkPushState() {
+      try {
+        if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.getSubscription();
+        if (active) setPushEnabled(!!subscription && Notification.permission === "granted");
+      } catch {
+        if (active) setPushEnabled(false);
+      } finally {
+        if (active) setPushChecked(true);
+      }
+    }
+    void checkPushState();
+    return () => { active = false; };
+  }, []);
   const [priority,setPriority] = useState("ALL");
   const unread = notes.data?.filter(n => !n.read_at).length || 0;
   const filtered = (notes.data||[]).filter(n=>(category==="ALL"||categoryOf(n)===category)&&(priority==="ALL"||(n.priority||"NORMAL")===priority));
   const categories=["ALL","TASK","INVENTORY","ISSUE","DISPATCH","EVENT","DUTY","ANNOUNCEMENT","GENERAL"];
-  async function enablePush() {
+  async function togglePush() {
     setPushBusy(true); setPushMessage("");
     try {
       if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) throw new Error("This browser does not support web push notifications.");
+      const registration = await navigator.serviceWorker.ready;
+      const existing = await registration.pushManager.getSubscription();
+      if (existing) {
+        await api("/push/subscribe", "DELETE", existing.toJSON());
+        const removed = await existing.unsubscribe();
+        if (!removed) throw new Error("The browser could not turn off push notifications. Please try again.");
+        setPushEnabled(false);
+        setPushMessage("Push notifications are turned off for this device.");
+        return;
+      }
       const permission = await Notification.requestPermission();
       if (permission !== "granted") throw new Error("Notification permission was not granted. You can enable it in your browser settings.");
       const config:any = await api("/push/public-key");
       if (!config.configured || !config.public_key) throw new Error(`The deployed backend cannot see these VAPID variables: ${(config.missing||["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_CLAIMS_EMAIL"]).join(", ")}. Check Vercel → Project Settings → Environment Variables, select Production, then redeploy the latest deployment. Backend environment: ${config.environment||"unknown"}.`);
-      const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:vapidBytes(config.public_key)});
       await api("/push/subscribe","POST",subscription.toJSON());
+      setPushEnabled(true);
       setPushMessage("This device is now registered for Sports OMS push notifications.");
     } catch (e:any) { setPushMessage(e?.message || "Could not enable notifications."); }
     finally { setPushBusy(false); }
@@ -50,7 +80,7 @@ export default function Notifications() {
       {unread > 0 && <button className="btn" disabled={all.isPending} onClick={() => all.mutate()}>{all.isPending ? "Updating…" : "Mark all as read"}</button>}
     </header>
     <section className="panel" style={{padding:16,marginBottom:18}}>
-      <div className="row-between" style={{gap:12,flexWrap:"wrap"}}><div><b>Mobile and desktop notifications</b><p className="mu small" style={{margin:"4px 0 0"}}>Allow Sports OMS to notify this device even when the app is not open.</p></div><button className="btn" disabled={pushBusy} onClick={enablePush}>{pushBusy?"Setting up…":"Enable push notifications"}</button></div>
+      <div className="row-between" style={{gap:12,flexWrap:"wrap"}}><div><b>Mobile and desktop notifications</b><p className="mu small" style={{margin:"4px 0 0"}}>Allow Sports OMS to notify this device even when the app is not open.</p></div><button className="btn" disabled={pushBusy || !pushChecked} onClick={togglePush}>{pushBusy ? (pushEnabled ? "Turning off…" : "Setting up…") : pushEnabled ? "Turn off push notifications" : "Enable push notifications"}</button></div>
       {pushMessage && <p className="mu small">{pushMessage}</p>}
     </section>
     <div className="section-head"><div><h2>Recent notifications</h2><p className="mu small">{unread} unread · refreshes automatically</p></div></div>

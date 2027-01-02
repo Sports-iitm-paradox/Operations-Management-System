@@ -45,7 +45,9 @@ export default function Duties() {
     ["COMPLETED", "CANCELLED"].includes(d.status)
   );
 
-  const card = (d: any) => (
+  const card = (d: any) => {
+    const checkInOpensAt = new Date(new Date(d.starts_at).getTime() - 60 * 60 * 1000).toISOString();
+    return (
     <div className="card" key={d.id} style={{ padding: "18px" }}>
       <div className="bar" style={{ marginBottom: 4 }}>
         <b style={{ fontSize: 16 }}>{d.event_name}</b>
@@ -69,6 +71,16 @@ export default function Duties() {
         </p>
       )}
 
+      {["ASSIGNED", "ACKNOWLEDGED"].includes(d.status) && (
+        <p className="mu small" style={{ margin: "8px 0 0", lineHeight: 1.5 }}>
+          Check-in is available from <b>{fmtDT(checkInOpensAt)}</b> (60 minutes before the duty starts) until <b>{fmtDT(d.ends_at)}</b>.
+        </p>
+      )}
+      {d.status === "CHECKED_IN" && (
+        <p className="mu small" style={{ margin: "8px 0 0", lineHeight: 1.5 }}>
+          You are checked in. Complete check-out when your duty ends. Scheduled end time: <b>{fmtDT(d.ends_at)}</b>.
+        </p>
+      )}
       <div className="btns" style={{ marginTop: 12 }}>
         {d.status === "ASSIGNED" && (
           <button
@@ -110,7 +122,8 @@ export default function Duties() {
         )}
       </div>
     </div>
-  );
+    );
+  };
 
   return (
     <>
